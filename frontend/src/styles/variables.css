@@ -1,0 +1,14 @@
+:root {
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  color: #172033;
+  background: #f5f7fb;
+  line-height: 1.5;
+  font-synthesis: none;
+}
+
+:root {
+  --surface: #ffffff;
+  --border: #dfe5ef;
+  --muted: #64748b;
+  --accent: #2563eb;
+}

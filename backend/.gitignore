@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.env
+nextlytics.db
+test_nextlytics.db
+storage/*
+!storage/.gitkeep

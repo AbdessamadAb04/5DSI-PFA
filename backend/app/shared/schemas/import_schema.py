@@ -1,0 +1,29 @@
+from pydantic import BaseModel
+
+
+class ImportResponse(BaseModel):
+    id: str
+    name: str
+    status: str
+    message: str | None = None
+
+
+class MappingConfigRequest(BaseModel):
+    mappings: dict[str, str]
+
+
+class QualityIssue(BaseModel):
+    dimension: str
+    severity: str
+    count: int
+    description: str
+
+
+class QualityResponse(BaseModel):
+    import_id: str
+    score: float
+    completeness: float
+    uniqueness: float
+    validity: float
+    consistency: float
+    issues: list[QualityIssue]

@@ -1,0 +1,1 @@
+"""Nextlytics FastAPI application package."""
