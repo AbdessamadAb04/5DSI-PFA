@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
-from sqlalchemy import ForeignKey, String, Text, DateTime, Date, Numeric, Float, JSON
+from sqlalchemy import ForeignKey, String, Text, DateTime, Date, Numeric, Float, JSON, Boolean
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
@@ -21,6 +21,14 @@ class AnalysisRun(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    source_import_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    data_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    feature_definition_version: Mapped[str] = mapped_column(String(50), default="rfm-v1")
+    model_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    model_version: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    model_artifact_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    evaluation_status: Mapped[str] = mapped_column(String(80), default="experimental_unvalidated")
+    experimental: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class CustomerFeatureSnapshot(Base):

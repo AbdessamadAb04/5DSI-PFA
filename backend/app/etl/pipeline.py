@@ -1,0 +1,719 @@
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
+from uuid import uuid4
+
+from sqlalchemy import or_, update
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.etl.extract import extract_to_staging
+from app.etl.load import load_canonical
+from app.etl.schemas import ExtractionResult
+from app.etl.transform import (
+    compute_quality,
+    prepare_dataset,
+    profile_extraction,
+    validate_extraction,
+    validate_mapping,
+)
+from app.modules import ETLExecution, ImportBatch, MappingConfig, SourceFile
+from app.shared.enums.import_status import ImportStatus
+
+PENDING = "PENDING"
+EXTRACTING = "EXTRACTING"
+PROFILING = "PROFILING"
+AWAITING_MAPPING = "AWAITING_MAPPING"
+VALIDATING = "VALIDATING"
+TRANSFORMING = "TRANSFORMING"
+LOADING = "LOADING"
+COMPLETED = "COMPLETED"
+FAILED = "FAILED"
+
+STATE_TO_STATUS = {
+    PENDING: ImportStatus.UPLOADED.value,
+    EXTRACTING: ImportStatus.UPLOADED.value,
+    PROFILING: ImportStatus.PROFILING.value,
+    AWAITING_MAPPING: ImportStatus.MAPPING_REQUIRED.value,
+    VALIDATING: ImportStatus.VALIDATING.value,
+    TRANSFORMING: ImportStatus.CLEANING.value,
+    LOADING: ImportStatus.PERSISTING.value,
+    COMPLETED: ImportStatus.COMPLETED.value,
+    FAILED: ImportStatus.FAILED.value,
+}
+
+LEGAL_TRANSITIONS = {
+    PENDING: {EXTRACTING, FAILED},
+    EXTRACTING: {PROFILING, FAILED},
+    PROFILING: {AWAITING_MAPPING, FAILED},
+    AWAITING_MAPPING: {VALIDATING, FAILED},
+    VALIDATING: {TRANSFORMING, AWAITING_MAPPING, FAILED, VALIDATING},
+    TRANSFORMING: {LOADING, FAILED, TRANSFORMING},
+    LOADING: {COMPLETED, FAILED, LOADING},
+    COMPLETED: {VALIDATING, LOADING, COMPLETED},
+    FAILED: {VALIDATING, FAILED},
+}
+
+MAPPING_CONFIRMABLE_STATES = {AWAITING_MAPPING, VALIDATING, COMPLETED, FAILED}
+VALIDATION_STATES = {AWAITING_MAPPING, VALIDATING, COMPLETED, FAILED}
+PERSISTENCE_STATES = {VALIDATING, TRANSFORMING, COMPLETED}
+TRANSIENT_STATES = {EXTRACTING, PROFILING, VALIDATING, TRANSFORMING, LOADING}
+ARTIFACT_SEMANTICS = {
+    "raw": "original uploaded bytes",
+    "staging": "parquet extraction used for profiling and validation",
+    "validated": "content-equivalent staging copy; not a corrected dataset",
+    "prepared": "type-normalized and deduplicated load input",
+}
+
+RESUME_STAGE = {
+    PENDING: "extracting",
+    EXTRACTING: "extracting",
+    PROFILING: "profiling",
+    AWAITING_MAPPING: "validating",
+    VALIDATING: "validating",
+    TRANSFORMING: "transforming",
+    LOADING: "loading",
+    COMPLETED: "validating",
+    FAILED: "validating",
+}
+
+
+class PipelineValidationError(ValueError):
+    def __init__(self, issues: list[dict[str, Any]]):
+        super().__init__("Validation failed")
+        self.issues = issues
+
+
+class PipelineConflictError(ValueError):
+    pass
+
+
+class PipelineArtifactError(ValueError):
+    pass
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value else None
+
+
+def _assert_workspace(batch: ImportBatch, workspace_id: str) -> None:
+    if batch.workspace_id != workspace_id:
+        raise ValueError("Import does not belong to the workspace")
+
+
+def _assert_transition(execution: ETLExecution, new_state: str) -> None:
+    current = execution.state or PENDING
+    if new_state != current and new_state not in LEGAL_TRANSITIONS.get(current, set()):
+        raise PipelineConflictError(f"Illegal transition {current} -> {new_state}")
+
+
+def ensure_execution(db: Session, batch: ImportBatch) -> ETLExecution:
+    execution = db.query(ETLExecution).filter(ETLExecution.import_batch_id == batch.id).first()
+    if not execution:
+        execution = ETLExecution(
+            import_batch_id=batch.id,
+            workspace_id=batch.workspace_id,
+            state=PENDING,
+            stages={},
+            artifacts={},
+            reports={},
+        )
+        db.add(execution)
+        db.commit()
+        db.refresh(execution)
+    return execution
+
+
+def start_execution(db: Session, batch: ImportBatch) -> ETLExecution:
+    execution = ensure_execution(db, batch)
+    if execution.state == PENDING and not execution.started_at:
+        execution.started_at = _utcnow()
+        db.commit()
+    return execution
+
+
+def _mark_stage(
+    execution: ETLExecution,
+    key: str,
+    state: str,
+    *,
+    started: bool = False,
+    finished: bool = False,
+    error: str | None = None,
+) -> None:
+    stages = dict(execution.stages or {})
+    entry = dict(stages.get(key, {}))
+    entry.setdefault("state", state)
+    if started:
+        entry.setdefault("started_at", _iso(_utcnow()))
+    if finished:
+        entry["finished_at"] = _iso(_utcnow())
+    if error is not None:
+        entry["error"] = error
+    stages[key] = entry
+    execution.stages = stages
+
+
+def _transition(
+    db: Session,
+    batch: ImportBatch,
+    execution: ETLExecution,
+    state: str,
+    stage: str | None = None,
+    *,
+    finish_stage: str | None = None,
+) -> None:
+    _assert_transition(execution, state)
+    if finish_stage:
+        _mark_stage(execution, finish_stage, state, finished=True)
+    if execution.state != state:
+        execution.state = state
+    batch.status = STATE_TO_STATUS[state]
+    execution.current_stage = stage or state.lower()
+    if not execution.started_at:
+        execution.started_at = _utcnow()
+    if stage:
+        _mark_stage(execution, stage, state, started=True)
+    db.commit()
+
+
+def _finish_stage(execution: ETLExecution, stage: str, key: str | None = None, **payload: Any) -> None:
+    _mark_stage(execution, stage or key or execution.current_stage or PENDING, execution.state, finished=True)
+    if payload:
+        reports = dict(execution.reports or {})
+        reports.update(payload)
+        execution.reports = reports
+
+
+def _set_artifact(execution: ETLExecution, key: str, value: Any) -> None:
+    artifacts = dict(execution.artifacts or {})
+    artifacts[key] = value
+    execution.artifacts = artifacts
+
+
+def _set_report(execution: ETLExecution, key: str, value: Any) -> None:
+    reports = dict(execution.reports or {})
+    reports[key] = value
+    execution.reports = reports
+
+
+def _fail(db: Session, batch: ImportBatch, execution: ETLExecution, message: str) -> None:
+    execution_id = execution.id
+    batch_id = batch.id
+    db.rollback()
+    execution = db.get(ETLExecution, execution_id)
+    batch = db.get(ImportBatch, batch_id)
+    stage = execution.current_stage or (execution.state or PENDING).lower()
+    _transition(db, batch, execution, FAILED, stage)
+    _mark_stage(execution, stage, FAILED, finished=True, error=message)
+    execution.error_text = message
+    execution.finished_at = _utcnow()
+    db.commit()
+
+
+def _get_source(db: Session, batch: ImportBatch) -> SourceFile:
+    source = db.query(SourceFile).filter(SourceFile.import_batch_id == batch.id).first()
+    if not source:
+        raise ValueError("Source file not found")
+    return source
+
+
+def _get_extraction(db: Session, batch: ImportBatch, cache: dict[str, ExtractionResult]) -> ExtractionResult:
+    if "extraction" not in cache:
+        source = _get_source(db, batch)
+        cache["extraction"] = extract_to_staging(batch.id, source.stored_path)
+    return cache["extraction"]
+
+
+def _execution_for_update(db: Session, batch: ImportBatch) -> ETLExecution:
+    execution = (
+        db.query(ETLExecution)
+        .filter(ETLExecution.import_batch_id == batch.id)
+        .with_for_update()
+        .first()
+    )
+    return execution or ensure_execution(db, batch)
+
+
+def _source_signature(db: Session, batch: ImportBatch) -> dict[str, str]:
+    source = _get_source(db, batch)
+    return {"source_id": source.id, "stored_path": source.stored_path}
+
+
+def _reset_for_attempt(db: Session, batch: ImportBatch, execution: ETLExecution, attempt: int) -> None:
+    artifacts = dict(execution.artifacts or {})
+    signature = _source_signature(db, batch)
+    source_unchanged = artifacts.get("source_signature") == signature
+    preserved = {
+        key: artifacts[key]
+        for key in ("source_signature", "raw_path", "staging")
+        if source_unchanged and key in artifacts
+    }
+    if source_unchanged or "source_signature" not in artifacts:
+        preserved["source_signature"] = signature
+    execution.artifacts = preserved
+    execution.stages = {}
+    execution.reports = {
+        "attempt": attempt,
+        "artifact_semantics": dict(ARTIFACT_SEMANTICS),
+        "mapping_confidence": "heuristic_suggestions_only",
+    }
+    execution.error_text = None
+    execution.started_at = _utcnow()
+    execution.finished_at = None
+    db.commit()
+
+
+def mapping_fingerprint(
+    mapping: dict[str, str],
+    columns: list[str] | set[str],
+    sheet_mappings: dict[str, dict[str, str]] | None = None,
+) -> str:
+    from hashlib import sha256
+    import json
+
+    normalized_sheet_mappings = {
+        sheet: sorted(items.items())
+        for sheet, items in sorted((sheet_mappings or {}).items())
+    }
+    payload = {
+        "mapping": sorted(mapping.items()),
+        "columns": sorted(set(columns)),
+        "sheet_mappings": normalized_sheet_mappings,
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return sha256(encoded).hexdigest()
+
+
+def confirmed_mapping(db: Session, batch: ImportBatch, required: bool = True) -> dict[str, str] | None:
+    config = db.query(MappingConfig).filter(
+        MappingConfig.import_batch_id == batch.id,
+        MappingConfig.confirmed == True,
+    ).order_by(MappingConfig.created_at.desc()).first()
+    if not config:
+        if required:
+            raise ValueError("Mapping must be confirmed")
+        return None
+    return config.mapping
+
+
+def _current_fingerprint(
+    db: Session,
+    batch: ImportBatch,
+    cache: dict[str, ExtractionResult] | None = None,
+) -> str | None:
+    mapping = confirmed_mapping(db, batch, required=False)
+    if not mapping:
+        return None
+    cache = cache if cache is not None else {}
+    extraction = _get_extraction(db, batch, cache)
+    columns = {column for sheet in extraction.sheets for column in sheet.columns}
+    return mapping_fingerprint(mapping, columns)
+
+
+def claim_execution(db: Session, batch: ImportBatch, owner: str = "api") -> str:
+    execution = ensure_execution(db, batch)
+    ttl = int(getattr(get_settings(), "etl_run_lock_ttl_seconds", 3600))
+    now = _utcnow()
+    cutoff = now - timedelta(seconds=max(ttl, 1))
+    token = str(uuid4())
+    statement = (
+        update(ETLExecution)
+        .where(
+            ETLExecution.id == execution.id,
+            or_(
+                ETLExecution.run_token.is_(None),
+                ETLExecution.run_heartbeat_at.is_(None),
+                ETLExecution.run_heartbeat_at < cutoff,
+            ),
+        )
+        .values(
+            run_owner=owner,
+            run_token=token,
+            run_claimed_at=now,
+            run_heartbeat_at=now,
+        )
+    )
+    result = db.execute(statement)
+    db.commit()
+    if result.rowcount != 1:
+        raise PipelineConflictError("Import is already running")
+    return token
+
+
+def heartbeat_execution(db: Session, batch: ImportBatch, token: str) -> None:
+    db.execute(
+        update(ETLExecution)
+        .where(
+            ETLExecution.import_batch_id == batch.id,
+            ETLExecution.run_token == token,
+        )
+        .values(run_heartbeat_at=_utcnow())
+    )
+    db.commit()
+
+
+def release_execution(db: Session, batch: ImportBatch, token: str) -> None:
+    db.execute(
+        update(ETLExecution)
+        .where(
+            ETLExecution.import_batch_id == batch.id,
+            ETLExecution.run_token == token,
+        )
+        .values(run_owner=None, run_token=None, run_claimed_at=None, run_heartbeat_at=None)
+    )
+    db.commit()
+
+
+def extract_stage(
+    db: Session,
+    batch: ImportBatch,
+    execution: ETLExecution | None = None,
+    cache: dict[str, ExtractionResult] | None = None,
+) -> ExtractionResult:
+    execution = execution or ensure_execution(db, batch)
+    cache = cache if cache is not None else {}
+    _transition(db, batch, execution, EXTRACTING, "extracting")
+    try:
+        extraction = _get_extraction(db, batch, cache)
+        _set_artifact(execution, "source_signature", _source_signature(db, batch))
+        _set_artifact(execution, "raw_path", extraction.raw_path)
+        _set_artifact(execution, "staging", [sheet.parquet_path for sheet in extraction.sheets])
+        _set_report(execution, "artifact_semantics", dict(ARTIFACT_SEMANTICS))
+        _finish_stage(execution, "extracting")
+        db.commit()
+        return extraction
+    except Exception as exc:
+        _fail(db, batch, execution, str(exc))
+        raise
+
+
+def profile_stage(
+    db: Session,
+    batch: ImportBatch,
+    execution: ETLExecution | None = None,
+    cache: dict[str, ExtractionResult] | None = None,
+):
+    execution = execution or ensure_execution(db, batch)
+    cache = cache if cache is not None else {}
+    previous = execution.current_stage
+    _transition(db, batch, execution, PROFILING, "profiling", finish_stage=previous)
+    try:
+        extraction = _get_extraction(db, batch, cache)
+        result = profile_extraction(batch.id, extraction)
+        _finish_stage(execution, "profiling", profile=result.model_dump())
+        db.commit()
+        _transition(db, batch, execution, AWAITING_MAPPING, "awaiting_mapping", finish_stage="profiling")
+        return result
+    except Exception as exc:
+        _fail(db, batch, execution, str(exc))
+        raise
+
+
+def profile_snapshot(db: Session, batch: ImportBatch) -> dict[str, Any]:
+    execution = db.query(ETLExecution).filter(ETLExecution.import_batch_id == batch.id).first()
+    profile = (execution.reports or {}).get("profile") if execution else None
+    if not profile:
+        return {
+            "import_id": batch.id,
+            "not_available": True,
+            "rows": 0,
+            "columns": [],
+            "sheets": [],
+            "dataset_structure": {
+                "grain": "unknown",
+                "confidence": "LOW",
+                "signals": [],
+                "potential_duplicate_rows": 0,
+            },
+        }
+    return {**profile, "import_id": batch.id, "not_available": False}
+
+
+def quality_snapshot(db: Session, batch: ImportBatch) -> dict[str, Any]:
+    execution = db.query(ETLExecution).filter(ETLExecution.import_batch_id == batch.id).first()
+    quality = (execution.reports or {}).get("quality") if execution else None
+    if not quality:
+        return {
+            "import_id": batch.id,
+            "not_available": True,
+            "score": 0.0,
+            "completeness": 0.0,
+            "uniqueness": 0.0,
+            "validity": 0.0,
+            "consistency": 0.0,
+            "issues": [],
+        }
+    return {**quality, "import_id": batch.id, "not_available": False}
+
+
+def confirm_mapping_stage(db: Session, batch: ImportBatch, mapping: dict[str, str]) -> dict[str, Any]:
+    execution = ensure_execution(db, batch)
+    if execution.state not in MAPPING_CONFIRMABLE_STATES:
+        raise PipelineConflictError(f"Mapping cannot be confirmed while state is {execution.state}")
+    if not mapping:
+        raise ValueError("Mapping must not be empty")
+    cache: dict[str, ExtractionResult] = {}
+    extraction = _get_extraction(db, batch, cache)
+    columns = {column for sheet in extraction.sheets for column in sheet.columns}
+    validate_mapping(mapping, columns)
+    db.execute(
+        update(MappingConfig)
+        .where(
+            MappingConfig.import_batch_id == batch.id,
+            MappingConfig.confirmed.is_(True),
+        )
+        .values(confirmed=False)
+    )
+    config = MappingConfig(import_batch_id=batch.id, mapping=mapping, confirmed=True)
+    db.add(config)
+    db.flush()
+    fingerprint = mapping_fingerprint(mapping, columns)
+    _set_artifact(execution, "mapping", mapping)
+    _set_artifact(execution, "mapping_fingerprint", fingerprint)
+    _set_report(execution, "mapping_confirmed", True)
+    _set_report(execution, "mapping_confidence", "heuristic_suggestions_only")
+    db.commit()
+    return {"import_id": batch.id, "confirmed": True, "mapping": mapping}
+
+
+def _assert_can_validate(db: Session, batch: ImportBatch, execution: ETLExecution) -> None:
+    _assert_workspace(batch, execution.workspace_id)
+    if not confirmed_mapping(db, batch, required=False):
+        raise ValueError("Mapping must be confirmed before validation")
+    if execution.state not in VALIDATION_STATES:
+        raise PipelineConflictError(f"Validation is not allowed while state is {execution.state}")
+
+
+def validate_stage(
+    db: Session,
+    batch: ImportBatch,
+    execution: ETLExecution | None = None,
+    cache: dict[str, ExtractionResult] | None = None,
+):
+    execution = execution or ensure_execution(db, batch)
+    cache = cache if cache is not None else {}
+    _assert_can_validate(db, batch, execution)
+    mapping = confirmed_mapping(db, batch) or {}
+    fingerprint = _current_fingerprint(db, batch, cache)
+    previous = execution.current_stage
+    _transition(db, batch, execution, VALIDATING, "validating", finish_stage=previous)
+    try:
+        result = validate_extraction(_get_extraction(db, batch, cache), mapping)
+        issues = [issue.model_dump() for issue in result.issues]
+        attempt = int((execution.reports or {}).get("attempt", 0))
+        _set_report(execution, "validation", {
+            "valid": result.valid,
+            "issues": issues,
+            "mapping_fingerprint": fingerprint,
+            "attempt": attempt,
+        })
+        db.commit()
+        if not result.valid:
+            message = "; ".join(f"{item['field']}: {item['description']}" for item in issues)
+            _fail(db, batch, execution, message)
+            raise PipelineValidationError(issues)
+        _finish_stage(execution, "validating", validation={
+            "valid": True,
+            "issues": issues,
+            "mapping_fingerprint": fingerprint,
+            "attempt": attempt,
+        })
+        db.commit()
+        return result
+    except PipelineValidationError:
+        raise
+    except Exception as exc:
+        _fail(db, batch, execution, str(exc))
+        raise
+
+
+def quality_stage(
+    db: Session,
+    batch: ImportBatch,
+    mapping: dict[str, str] | None = None,
+    execution: ETLExecution | None = None,
+    cache: dict[str, ExtractionResult] | None = None,
+):
+    execution = execution or ensure_execution(db, batch)
+    cache = cache if cache is not None else {}
+    state = execution.state if execution.state in STATE_TO_STATUS else PENDING
+    _mark_stage(execution, "quality", state, started=True)
+    db.commit()
+    try:
+        if mapping is None:
+            mapping = confirmed_mapping(db, batch, required=False) or {}
+        result = compute_quality(batch.id, _get_extraction(db, batch, cache), mapping)
+        _set_report(execution, "quality", result.model_dump())
+        _mark_stage(execution, "quality", state, finished=True)
+        db.commit()
+        return result
+    except Exception as exc:
+        _fail(db, batch, execution, str(exc))
+        raise
+
+
+def _assert_can_load(db: Session, batch: ImportBatch, execution: ETLExecution) -> str:
+    _assert_workspace(batch, execution.workspace_id)
+    if not confirmed_mapping(db, batch, required=False):
+        raise PipelineConflictError("Mapping must be confirmed before persistence")
+    if execution.state not in PERSISTENCE_STATES:
+        raise PipelineConflictError(f"Persistence is not allowed while state is {execution.state}")
+    validation = (execution.reports or {}).get("validation") or {}
+    if validation.get("valid") is not True:
+        raise PipelineConflictError("Successful validation is required before persistence")
+    attempt = int((execution.reports or {}).get("attempt", 0))
+    if validation.get("attempt") != attempt:
+        raise PipelineConflictError("Validation report belongs to a stale run; validate again")
+    fingerprint = _current_fingerprint(db, batch)
+    if not fingerprint or validation.get("mapping_fingerprint") != fingerprint:
+        raise PipelineConflictError("Mapping changed after validation; validate again before persistence")
+    return fingerprint
+
+
+def transform_stage(
+    db: Session,
+    batch: ImportBatch,
+    execution: ETLExecution | None = None,
+    cache: dict[str, ExtractionResult] | None = None,
+) -> dict[str, str]:
+    execution = execution or ensure_execution(db, batch)
+    cache = cache if cache is not None else {}
+    previous = execution.current_stage
+    _transition(db, batch, execution, TRANSFORMING, "transforming", finish_stage=previous)
+    try:
+        mapping = confirmed_mapping(db, batch) or {}
+        artifacts = prepare_dataset(_get_extraction(db, batch, cache), mapping)
+        for key, path in artifacts.items():
+            _set_artifact(execution, key, path)
+        _finish_stage(execution, "transforming")
+        db.commit()
+        return artifacts
+    except Exception as exc:
+        _fail(db, batch, execution, str(exc))
+        raise
+
+
+def load_stage(
+    db: Session,
+    batch: ImportBatch,
+    workspace_id: str,
+    execution: ETLExecution | None = None,
+    cache: dict[str, ExtractionResult] | None = None,
+) -> dict[str, int]:
+    _assert_workspace(batch, workspace_id)
+    execution = _execution_for_update(db, batch)
+    cache = cache if cache is not None else {}
+    _assert_can_load(db, batch, execution)
+    mapping = confirmed_mapping(db, batch) or {}
+    extraction = _get_extraction(db, batch, cache)
+    previous = execution.current_stage
+    if execution.state == VALIDATING:
+        artifacts = prepare_dataset(extraction, mapping)
+        for key, path in artifacts.items():
+            _set_artifact(execution, key, path)
+        _transition(db, batch, execution, TRANSFORMING, "transforming", finish_stage=previous)
+        _finish_stage(execution, "transforming")
+        db.commit()
+        previous = "transforming"
+    _transition(db, batch, execution, LOADING, "loading", finish_stage=previous)
+    try:
+        prepared = (execution.artifacts or {}).get("prepared")
+        if not prepared:
+            artifacts = prepare_dataset(extraction, mapping)
+            for key, path in artifacts.items():
+                _set_artifact(execution, key, path)
+            prepared = artifacts["prepared"]
+        counts = load_canonical(db, workspace_id, extraction, mapping, prepared)
+        _set_report(execution, "load", counts)
+        _finish_stage(execution, "loading", load=counts)
+        execution.finished_at = _utcnow()
+        db.commit()
+        _transition(db, batch, execution, COMPLETED, "completed", finish_stage="loading")
+        execution.finished_at = _utcnow()
+        db.commit()
+        return counts
+    except Exception as exc:
+        _fail(db, batch, execution, str(exc))
+        raise
+
+
+def get_execution(db: Session, import_id: str, workspace_id: str) -> dict[str, Any]:
+    batch = db.query(ImportBatch).filter(
+        ImportBatch.id == import_id,
+        ImportBatch.workspace_id == workspace_id,
+    ).first()
+    if not batch:
+        raise ValueError("Import not found")
+    execution = db.query(ETLExecution).filter(ETLExecution.import_batch_id == batch.id).first()
+    if not execution:
+        raise PipelineConflictError("Execution not found")
+    return {
+        "import_id": batch.id,
+        "execution_id": execution.id,
+        "workspace_id": execution.workspace_id,
+        "state": execution.state,
+        "current_stage": execution.current_stage,
+        "import_status": batch.status,
+        "started_at": _iso(execution.started_at),
+        "finished_at": _iso(execution.finished_at),
+        "error": execution.error_text,
+        "stages": execution.stages or {},
+        "artifacts": execution.artifacts or {},
+        "reports": execution.reports or {},
+    }
+
+
+def run_pipeline(db: Session, batch: ImportBatch, workspace_id: str) -> dict[str, Any]:
+    _assert_workspace(batch, workspace_id)
+    previous = (
+        db.query(ETLExecution)
+        .filter(ETLExecution.import_batch_id == batch.id)
+        .first()
+    )
+    if previous and previous.state in TRANSIENT_STATES and previous.run_token:
+        raise PipelineConflictError(f"Import is already running in {previous.state}")
+
+    token = claim_execution(db, batch, owner="run")
+    try:
+        execution = _execution_for_update(db, batch)
+        mapping = confirmed_mapping(db, batch, required=False)
+        state = execution.state if execution.state in RESUME_STAGE else PENDING
+        attempt = int((execution.reports or {}).get("attempt", 0)) + 1
+        _reset_for_attempt(db, batch, execution, attempt)
+        if state in (COMPLETED, FAILED):
+            _transition(db, batch, execution, VALIDATING, "validating")
+            state = VALIDATING
+
+        resume = RESUME_STAGE[state]
+        cache: dict[str, ExtractionResult] = {}
+        if resume not in ("extracting", "profiling"):
+            profile = profile_extraction(batch.id, _get_extraction(db, batch, cache))
+            _set_report(execution, "profile", profile.model_dump())
+            db.commit()
+
+        if not mapping and resume != "extracting":
+            if execution.state != AWAITING_MAPPING:
+                _transition(db, batch, execution, AWAITING_MAPPING, "awaiting_mapping", finish_stage=execution.current_stage)
+            return get_execution(db, batch.id, workspace_id)
+
+        pipeline: list[tuple[str, Callable[[], Any]]] = [
+            ("extracting", lambda: extract_stage(db, batch, execution, cache)),
+            ("profiling", lambda: profile_stage(db, batch, execution, cache)),
+            ("validating", lambda: validate_stage(db, batch, execution, cache)),
+            ("quality", lambda: quality_stage(db, batch, mapping or {}, execution, cache)),
+            ("transforming", lambda: transform_stage(db, batch, execution, cache)),
+            ("loading", lambda: load_stage(db, batch, workspace_id, execution, cache)),
+        ]
+        start = [name for name, _ in pipeline].index(resume)
+        for name, stage_function in pipeline[start:]:
+            heartbeat_execution(db, batch, token)
+            stage_function()
+            if not mapping and name == "profiling":
+                break
+        return get_execution(db, batch.id, workspace_id)
+    finally:
+        release_execution(db, batch, token)

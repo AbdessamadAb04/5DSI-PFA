@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 from sqlalchemy import ForeignKey, String, Text, DateTime, Integer, JSON, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 from app.shared.enums.import_status import ImportStatus
@@ -42,3 +43,23 @@ class MappingConfig(Base):
     mapping: Mapped[dict] = mapped_column(JSON)
     confirmed: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ETLExecution(Base):
+    __tablename__ = "etl_executions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    import_batch_id: Mapped[str] = mapped_column(ForeignKey("import_batches.id", ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    state: Mapped[str] = mapped_column(String(40), default="PENDING", index=True)
+    current_stage: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    stages: Mapped[dict] = mapped_column(JSONB, default=dict)
+    artifacts: Mapped[dict] = mapped_column(JSONB, default=dict)
+    reports: Mapped[dict] = mapped_column(JSONB, default=dict)
+    run_owner: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    run_token: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    run_claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    run_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

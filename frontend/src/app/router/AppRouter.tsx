@@ -1,6 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppLayout } from "@/app/layouts/AppLayout";
-import { HomePage } from "@/modules/dashboard/pages/HomePage";
+import { Home } from "@/modules/dashboard/pages/Home";
 import { PlaceholderPage } from "@/shared/components/feedback/PlaceholderPage";
 
 export function AppRouter() {
@@ -8,7 +8,7 @@ export function AppRouter() {
     <BrowserRouter>
       <Routes>
         <Route element={<AppLayout />}>
-          <Route index element={<HomePage />} />
+          <Route index element={<Home />} />
           <Route path="imports" element={<PlaceholderPage title="Imports" />} />
           <Route path="analytics" element={<PlaceholderPage title="Analytics" />} />
           <Route path="settings" element={<PlaceholderPage title="Settings" />} />

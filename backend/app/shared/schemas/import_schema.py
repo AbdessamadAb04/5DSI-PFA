@@ -17,6 +17,7 @@ class QualityIssue(BaseModel):
     severity: str
     count: int
     description: str
+    suggested_correction: str | None = None
 
 
 class QualityResponse(BaseModel):
@@ -27,3 +28,4 @@ class QualityResponse(BaseModel):
     validity: float
     consistency: float
     issues: list[QualityIssue]
+    not_available: bool = False

@@ -1,6 +1,9 @@
-from pathlib import Path
 from typing import Any
 import pandas as pd
+import polars as pl
+
+from app.etl.extract import read_source
+from app.etl.transform import suggest_mapping as suggest_mapping_for_type
 
 
 CANONICAL_FIELDS = {
@@ -19,15 +22,11 @@ def infer_type(series: pd.Series) -> str:
 
 
 def read_tabular(path: str) -> tuple[pd.DataFrame, list[str]]:
-    suffix = Path(path).suffix.lower()
-    if suffix == ".csv":
-        frame = pd.read_csv(path)
-        return frame, ["Sheet1"]
-    if suffix in {".xlsx", ".xls"}:
-        frames = pd.read_excel(path, sheet_name=None)
-        combined = pd.concat(frames.values(), ignore_index=True, sort=False) if frames else pd.DataFrame()
-        return combined, list(frames)
-    raise ValueError("Unsupported file format")
+    frames = read_source(path)
+    if not frames:
+        return pd.DataFrame(), []
+    combined = pl.concat(frames.values(), how="diagonal_relaxed")
+    return combined.to_pandas(), list(frames)
 
 
 def profile_frame(frame: pd.DataFrame) -> list[dict[str, Any]]:
@@ -49,26 +48,4 @@ def profile_frame(frame: pd.DataFrame) -> list[dict[str, Any]]:
 
 
 def suggest_mapping(column_name: str, series: pd.Series) -> list[str]:
-    normalized = column_name.lower().replace("_", " ").replace("-", " ")
-    rules = [
-        (("customer", "client"), "customer_external_id"),
-        (("email", "mail"), "email"),
-        (("phone", "tel"), "phone"),
-        (("registration", "signup", "join"), "registration_date"),
-        (("order", "invoice"), "order_external_id"),
-        (("date", "time"), "order_date"),
-        (("amount", "revenue", "total", "sales"), "total_amount"),
-        (("sku", "product code"), "sku"),
-        (("product", "item"), "product_external_id"),
-        (("quantity", "qty"), "quantity"),
-        (("category", "segment"), "category"),
-        (("price", "unit cost"), "unit_price"),
-        (("name", "customer name"), "name"),
-    ]
-    matches = []
-    for aliases, target in rules:
-        if any(alias in normalized for alias in aliases):
-            matches.append(target)
-    if not matches and infer_type(series) == "number":
-        matches.append("total_amount")
-    return list(dict.fromkeys(matches))
+    return suggest_mapping_for_type(column_name, infer_type(series))

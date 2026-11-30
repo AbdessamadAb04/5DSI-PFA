@@ -2,7 +2,6 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.core.config import get_settings
-from app.core.database import engine, Base
 from app.api.router import api_router
 import app.modules
 
@@ -21,7 +20,10 @@ app.add_middleware(
 
 @app.on_event("startup")
 def startup() -> None:
-    Base.metadata.create_all(bind=engine)
+    if getattr(settings, "create_tables_on_startup", False):
+        from app.core.database import Base, engine
+
+        Base.metadata.create_all(bind=engine)
 
 
 @app.exception_handler(ValueError)

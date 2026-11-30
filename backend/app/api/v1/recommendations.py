@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from app.core.database import get_db
-from app.core.dependencies import get_workspace
+from app.core.dependencies import get_workspace, require_workspace_role
 from app.modules import Recommendation
 
 router = APIRouter(prefix="/recommendations", tags=["recommendations"])
@@ -36,7 +36,7 @@ def update_recommendation(
     payload: RecommendationStatusUpdate,
     workspace_id: str,
     db: Session = Depends(get_db),
-    workspace=Depends(get_workspace),
+    workspace=Depends(require_workspace_role("ADMIN")),
 ):
     if payload.status not in {"PENDING", "ACCEPTED", "DISMISSED", "COMPLETED"}:
         raise HTTPException(status_code=400, detail="Invalid recommendation status")

@@ -126,8 +126,6 @@ export function DatasetUpload({ onUpload }: DatasetUploadProps) {
 
       {error && <p className="upload-feedback upload-feedback-error" role="alert">{error}</p>}
       {state === "success" && <p className="upload-feedback upload-feedback-success" role="status">Upload started. Your dataset is being prepared.</p>}
-      {!onUpload && <p className="upload-feedback" role="status">Select a workspace to enable dataset uploads.</p>}
-
       <button className="button button-primary upload-submit" type="submit" disabled={!file || !onUpload || isUploading}>
         {isUploading ? "Uploading..." : "Start analysis"}
       </button>

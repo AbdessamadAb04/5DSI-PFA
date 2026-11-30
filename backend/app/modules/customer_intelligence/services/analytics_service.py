@@ -1,6 +1,7 @@
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from decimal import Decimal
-from uuid import uuid4
+from hashlib import sha256
+import json
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sklearn.cluster import KMeans
@@ -12,6 +13,29 @@ from app.modules import (
     AnalysisRun, Customer, Order, CustomerFeatureSnapshot,
     CustomerSegment, CustomerPrediction,
 )
+
+FEATURE_NAMES = ["recency", "frequency", "monetary", "average_order_value"]
+MODEL_NAME = "RandomForestClassifier"
+MODEL_VERSION = "rfm-churn-v1"
+FEATURE_DEFINITION_VERSION = "rfm-v1"
+
+
+def data_fingerprint(snapshots: list[CustomerFeatureSnapshot], reference: datetime | None) -> str:
+    payload = {
+        "reference_date": reference.isoformat() if reference else None,
+        "features": [
+            {
+                "customer_id": item.customer_id,
+                "recency": item.recency,
+                "frequency": item.frequency,
+                "monetary": str(item.monetary),
+                "average_order_value": str(item.average_order_value),
+            }
+            for item in sorted(snapshots, key=lambda item: item.customer_id)
+        ],
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return sha256(encoded).hexdigest()
 
 
 def build_rfm(db: Session, workspace_id: str, analysis: AnalysisRun) -> list[CustomerFeatureSnapshot]:
@@ -137,7 +161,7 @@ def run_churn(db: Session, workspace_id: str, analysis: AnalysisRun, inactivity_
             customer_id=snapshot.customer_id,
             probability=probability,
             risk_level=risk,
-            model_name="RandomForestClassifier",
+            model_name=MODEL_NAME,
         )
         db.add(prediction)
         predictions.append({
@@ -146,5 +170,14 @@ def run_churn(db: Session, workspace_id: str, analysis: AnalysisRun, inactivity_
             "risk_level": risk,
         })
     db.flush()
-    return {"model": "RandomForestClassifier", "predictions": predictions, "thresholds": {"medium": 0.40, "high": 0.70}}
+    return {
+        "model": model,
+        "model_name": MODEL_NAME,
+        "model_version": MODEL_VERSION,
+        "feature_names": FEATURE_NAMES,
+        "inactivity_days": inactivity_days,
+        "predictions": predictions,
+        "thresholds": {"medium": 0.40, "high": 0.70},
+        "snapshot_count": len(snapshots),
+    }
 

@@ -40,3 +40,28 @@ def get_workspace(
     if not workspace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
     return workspace
+
+
+ROLE_RANK = {"MEMBER": 0, "ADMIN": 1, "OWNER": 2}
+
+
+def require_workspace_role(minimum_role: str):
+    def dependency(
+        workspace=Depends(get_workspace),
+        db: Session = Depends(get_db),
+        user: User = Depends(get_current_user),
+    ) -> Workspace:
+        membership = (
+            db.query(WorkspaceMember)
+            .filter(
+                WorkspaceMember.workspace_id == workspace.id,
+                WorkspaceMember.user_id == user.id,
+            )
+            .first()
+        )
+        role = membership.role if membership else "MEMBER"
+        if ROLE_RANK.get(role, -1) < ROLE_RANK[minimum_role]:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient workspace role")
+        return workspace
+
+    return dependency
