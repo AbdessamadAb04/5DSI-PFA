@@ -8,6 +8,7 @@ from app.etl.transform import (
     detect_dataset_structure,
     prepare_dataset,
     profile_extraction,
+    suggest_mapping_with_confidence,
     validate_extraction,
     validate_mapping,
 )
@@ -103,6 +104,15 @@ def test_invalid_mapping_is_rejected(staging) -> None:
         validate_mapping({"customer_id": "not_a_field"}, columns)
     with pytest.raises(ValueError, match="does not exist"):
         validate_mapping({"missing_column": "name"}, columns)
+
+
+def test_exact_suggestion_scores_higher_than_alias() -> None:
+    exact = suggest_mapping_with_confidence("total_amount", "number")
+    alias = suggest_mapping_with_confidence("amount", "string")
+
+    assert exact["total_amount"] >= 0.95
+    assert alias["total_amount"] == 0.75
+    assert exact["total_amount"] > alias["total_amount"]
 
 
 def test_prepare_dataset_writes_validated_and_prepared_parquet(staging, tmp_path: Path) -> None:

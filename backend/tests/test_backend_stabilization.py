@@ -21,6 +21,7 @@ from app.modules import (
     CustomerFeatureSnapshot,
     CustomerPrediction,
     ETLExecution,
+    ImportBatch,
     SourceFile,
     WorkspaceMember,
 )
@@ -60,7 +61,9 @@ def storage(tmp_path, monkeypatch):
     monkeypatch.setattr("app.etl.pipeline.get_settings", lambda: settings)
     monkeypatch.setattr("app.etl.transform.get_settings", lambda: settings)
     monkeypatch.setattr("app.api.v1.analytics.get_settings", lambda: settings)
-    monkeypatch.setattr("app.modules.data_ingestion.data_import.service.get_settings", lambda: settings)
+    monkeypatch.setattr(
+        "app.modules.data_ingestion.file_management.service.get_settings", lambda: settings
+    )
     return settings
 
 
@@ -135,6 +138,37 @@ def test_mapping_confirmation_keeps_authoritative_state(client: TestClient) -> N
     assert execution["import_status"] == "MAPPING_REQUIRED"
     assert execution["reports"]["mapping_confirmed"] is True
     assert "mapping_fingerprint" in execution["artifacts"]
+
+
+def test_profile_and_mapping_expose_sheet_metadata(client: TestClient) -> None:
+    headers, workspace_id, import_id = _awaiting_import(client)
+
+    profile = client.get(
+        f"/api/v1/imports/{import_id}/profile",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    )
+    assert profile.status_code == 200
+    assert profile.json()["sheet_columns"] == {
+        "Sheet1": ["customer_id", "order_id", "order_date", "total_amount", "sku", "quantity", "unit_price"]
+    }
+
+    response = client.put(
+        f"/api/v1/imports/{import_id}/mapping",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+        json={"mappings": MAPPING, "sheet_mappings": {"Sheet1": MAPPING}},
+    )
+    assert response.status_code == 200
+
+    mapping = client.get(
+        f"/api/v1/imports/{import_id}/mapping",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    )
+    assert mapping.status_code == 200
+    assert mapping.json()["mapping"] == MAPPING
+    assert mapping.json()["sheet_mappings"] == {"Sheet1": MAPPING}
 
 
 def test_get_endpoints_do_not_mutate_state(client: TestClient) -> None:
@@ -216,6 +250,12 @@ def test_mapping_change_invalidates_validation(client: TestClient) -> None:
         headers=headers,
     )
     assert validated.status_code == 200
+    quality = client.post(
+        f"/api/v1/imports/{import_id}/quality",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    )
+    assert quality.status_code == 200
 
     changed = client.put(
         f"/api/v1/imports/{import_id}/mapping",
@@ -224,6 +264,9 @@ def test_mapping_change_invalidates_validation(client: TestClient) -> None:
         json={"mappings": MAPPING_B},
     )
     assert changed.status_code == 200
+    reports = _execution(client, headers, workspace_id, import_id)["reports"]
+    assert "validation" not in reports
+    assert "quality" not in reports
 
     cleaned = client.post(
         f"/api/v1/imports/{import_id}/clean",
@@ -232,6 +275,67 @@ def test_mapping_change_invalidates_validation(client: TestClient) -> None:
     )
     assert cleaned.status_code == 409
     assert _canonical_customer_count(workspace_id) == 0
+
+
+def test_execution_does_not_expose_internal_failure_details(client: TestClient) -> None:
+    headers, workspace_id, import_id = _awaiting_import(client)
+    internal_detail = "C:\\private\\customer.csv: parser stack trace"
+    with SessionLocal() as db:
+        batch = db.get(ImportBatch, import_id)
+        execution = (
+            db.query(ETLExecution)
+            .filter(ETLExecution.import_batch_id == import_id)
+            .one()
+        )
+        pipeline._fail(db, batch, execution, internal_detail)
+
+    response = client.get(
+        f"/api/v1/imports/{import_id}/execution",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    assert internal_detail not in response.text
+    assert response.json()["error"] == "Import processing failed. Review the stage status and retry."
+    assert all(
+        stage.get("error") != internal_detail
+        for stage in response.json()["stages"].values()
+    )
+
+
+def test_import_api_does_not_expose_internal_value_errors(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    headers, workspace_id, import_id = _awaiting_import(client)
+    internal_detail = "C:\\private\\customer.csv: parser stack trace"
+
+    def fail_profile(*args, **kwargs):
+        raise ValueError(internal_detail)
+
+    monkeypatch.setattr(pipeline, "profile_snapshot", fail_profile)
+    response = client.get(
+        f"/api/v1/imports/{import_id}/profile",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    )
+    assert response.status_code == 400
+    assert internal_detail not in response.text
+    assert response.json()["error"] == "The request could not be processed."
+
+    def fail_run(*args, **kwargs):
+        raise ValueError(internal_detail)
+
+    monkeypatch.setattr(pipeline, "run_pipeline", fail_run)
+    response = client.post(
+        f"/api/v1/imports/{import_id}/run",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    )
+    assert response.status_code == 422
+    assert internal_detail not in response.text
+    assert response.json()["detail"] == (
+        "The import could not be processed. Review the current stage and retry."
+    )
 
 
 def test_member_cannot_mutate_import(client: TestClient) -> None:

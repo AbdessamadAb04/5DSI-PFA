@@ -11,7 +11,7 @@ describe("DatasetUpload", () => {
     fireEvent.change(input, { target: { files: [file] } });
 
     expect(screen.getByText("customers.csv")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove customers.csv" }));
     expect(screen.queryByText("customers.csv")).toBeNull();
   });
 
@@ -22,6 +22,27 @@ describe("DatasetUpload", () => {
 
     fireEvent.change(input, { target: { files: [file] } });
 
-    expect(screen.getByRole("alert").textContent).toContain("Choose a CSV, XLSX or XLS file.");
+    expect(screen.getByRole("alert").textContent).toContain("Choose a CSV or XLSX file.");
+  });
+
+  it("lists multiple dropped files as cards in the file rail", () => {
+    render(<DatasetUpload onUpload={vi.fn()} />);
+    const input = screen.getByLabelText("Dataset file");
+    const first = new File(["customer_id,name"], "customers.csv", { type: "text/csv" });
+    const second = new File(["order_id"], "orders.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    });
+
+    fireEvent.change(input, { target: { files: [first, second] } });
+
+    expect(screen.getByRole("complementary", { name: "Selected files" })).toBeTruthy();
+    expect(screen.getByText("customers.csv")).toBeTruthy();
+    expect(screen.getByText("orders.xlsx")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "2 files ready to upload" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove orders.xlsx" }));
+
+    expect(screen.queryByText("orders.xlsx")).toBeNull();
+    expect(screen.getByText("customers.csv")).toBeTruthy();
   });
 });

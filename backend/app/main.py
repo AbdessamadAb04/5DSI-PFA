@@ -28,7 +28,14 @@ def startup() -> None:
 
 @app.exception_handler(ValueError)
 async def value_error_handler(request: Request, exc: ValueError):
-    return JSONResponse(status_code=400, content={"error": str(exc), "code": "VALUE_ERROR", "status": 400})
+    return JSONResponse(
+        status_code=400,
+        content={
+            "error": "The request could not be processed.",
+            "code": "VALUE_ERROR",
+            "status": 400,
+        },
+    )
 
 
 @app.get("/health")

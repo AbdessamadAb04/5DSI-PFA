@@ -6,16 +6,18 @@ from sqlalchemy import or_, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.etl.extract import extract_to_staging
 from app.etl.load import load_canonical
 from app.etl.schemas import ExtractionResult
-from app.etl.transform import (
-    compute_quality,
-    prepare_dataset,
-    profile_extraction,
-    validate_extraction,
+from app.etl.transform import compute_quality, prepare_dataset
+from app.modules.data_ingestion.column_mapping.service import (
+    mapping_fingerprint,
     validate_mapping,
 )
+from app.modules.data_ingestion.data_profiling.column_profiling.service import (
+    profile as profile_extraction,
+)
+from app.modules.data_ingestion.import_validation.service import validate as validate_extraction
+from app.modules.data_ingestion.schema_detection.service import run as extract_to_staging
 from app.modules import ETLExecution, ImportBatch, MappingConfig, SourceFile
 from app.shared.enums.import_status import ImportStatus
 
@@ -267,32 +269,15 @@ def _reset_for_attempt(db: Session, batch: ImportBatch, execution: ETLExecution,
     db.commit()
 
 
-def mapping_fingerprint(
-    mapping: dict[str, str],
-    columns: list[str] | set[str],
-    sheet_mappings: dict[str, dict[str, str]] | None = None,
-) -> str:
-    from hashlib import sha256
-    import json
-
-    normalized_sheet_mappings = {
-        sheet: sorted(items.items())
-        for sheet, items in sorted((sheet_mappings or {}).items())
-    }
-    payload = {
-        "mapping": sorted(mapping.items()),
-        "columns": sorted(set(columns)),
-        "sheet_mappings": normalized_sheet_mappings,
-    }
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return sha256(encoded).hexdigest()
-
-
-def confirmed_mapping(db: Session, batch: ImportBatch, required: bool = True) -> dict[str, str] | None:
-    config = db.query(MappingConfig).filter(
+def confirmed_mapping_config(db: Session, batch: ImportBatch) -> MappingConfig | None:
+    return db.query(MappingConfig).filter(
         MappingConfig.import_batch_id == batch.id,
         MappingConfig.confirmed == True,
     ).order_by(MappingConfig.created_at.desc()).first()
+
+
+def confirmed_mapping(db: Session, batch: ImportBatch, required: bool = True) -> dict[str, str] | None:
+    config = confirmed_mapping_config(db, batch)
     if not config:
         if required:
             raise ValueError("Mapping must be confirmed")
@@ -300,18 +285,27 @@ def confirmed_mapping(db: Session, batch: ImportBatch, required: bool = True) ->
     return config.mapping
 
 
+def confirmed_sheet_mappings(
+    db: Session, batch: ImportBatch
+) -> dict[str, dict[str, str]] | None:
+    config = confirmed_mapping_config(db, batch)
+    if not config:
+        return None
+    return config.sheet_mappings or None
+
+
 def _current_fingerprint(
     db: Session,
     batch: ImportBatch,
     cache: dict[str, ExtractionResult] | None = None,
 ) -> str | None:
-    mapping = confirmed_mapping(db, batch, required=False)
-    if not mapping:
+    config = confirmed_mapping_config(db, batch)
+    if not config or not config.mapping:
         return None
     cache = cache if cache is not None else {}
     extraction = _get_extraction(db, batch, cache)
     columns = {column for sheet in extraction.sheets for column in sheet.columns}
-    return mapping_fingerprint(mapping, columns)
+    return mapping_fingerprint(config.mapping, columns, config.sheet_mappings or None)
 
 
 def claim_execution(db: Session, batch: ImportBatch, owner: str = "api") -> str:
@@ -404,7 +398,11 @@ def profile_stage(
     try:
         extraction = _get_extraction(db, batch, cache)
         result = profile_extraction(batch.id, extraction)
-        _finish_stage(execution, "profiling", profile=result.model_dump())
+        profile_dump = {
+            **result.model_dump(),
+            "sheet_columns": {sheet.name: list(sheet.columns) for sheet in extraction.sheets},
+        }
+        _finish_stage(execution, "profiling", profile=profile_dump)
         db.commit()
         _transition(db, batch, execution, AWAITING_MAPPING, "awaiting_mapping", finish_stage="profiling")
         return result
@@ -423,6 +421,7 @@ def profile_snapshot(db: Session, batch: ImportBatch) -> dict[str, Any]:
             "rows": 0,
             "columns": [],
             "sheets": [],
+            "sheet_columns": {},
             "dataset_structure": {
                 "grain": "unknown",
                 "confidence": "LOW",
@@ -430,7 +429,20 @@ def profile_snapshot(db: Session, batch: ImportBatch) -> dict[str, Any]:
                 "potential_duplicate_rows": 0,
             },
         }
-    return {**profile, "import_id": batch.id, "not_available": False}
+    sheet_columns = profile.get("sheet_columns")
+    if not isinstance(sheet_columns, dict):
+        sheet_columns = {}
+        try:
+            extraction = _get_extraction(db, batch, {})
+            sheet_columns = {sheet.name: list(sheet.columns) for sheet in extraction.sheets}
+        except Exception:
+            sheet_columns = {}
+    return {
+        **profile,
+        "import_id": batch.id,
+        "not_available": False,
+        "sheet_columns": sheet_columns,
+    }
 
 
 def quality_snapshot(db: Session, batch: ImportBatch) -> dict[str, Any]:
@@ -450,7 +462,12 @@ def quality_snapshot(db: Session, batch: ImportBatch) -> dict[str, Any]:
     return {**quality, "import_id": batch.id, "not_available": False}
 
 
-def confirm_mapping_stage(db: Session, batch: ImportBatch, mapping: dict[str, str]) -> dict[str, Any]:
+def confirm_mapping_stage(
+    db: Session,
+    batch: ImportBatch,
+    mapping: dict[str, str],
+    sheet_mappings: dict[str, dict[str, str]] | None = None,
+) -> dict[str, Any]:
     execution = ensure_execution(db, batch)
     if execution.state not in MAPPING_CONFIRMABLE_STATES:
         raise PipelineConflictError(f"Mapping cannot be confirmed while state is {execution.state}")
@@ -460,6 +477,12 @@ def confirm_mapping_stage(db: Session, batch: ImportBatch, mapping: dict[str, st
     extraction = _get_extraction(db, batch, cache)
     columns = {column for sheet in extraction.sheets for column in sheet.columns}
     validate_mapping(mapping, columns)
+    if sheet_mappings:
+        sheets_by_name = {sheet.name: sheet for sheet in extraction.sheets}
+        for sheet_name, sheet_mapping in sheet_mappings.items():
+            if sheet_name not in sheets_by_name:
+                raise ValueError(f"Invalid mapping: sheet '{sheet_name}' does not exist")
+            validate_mapping(sheet_mapping, set(sheets_by_name[sheet_name].columns))
     db.execute(
         update(MappingConfig)
         .where(
@@ -468,16 +491,31 @@ def confirm_mapping_stage(db: Session, batch: ImportBatch, mapping: dict[str, st
         )
         .values(confirmed=False)
     )
-    config = MappingConfig(import_batch_id=batch.id, mapping=mapping, confirmed=True)
+    config = MappingConfig(
+        import_batch_id=batch.id,
+        mapping=mapping,
+        sheet_mappings=sheet_mappings,
+        confirmed=True,
+    )
     db.add(config)
     db.flush()
-    fingerprint = mapping_fingerprint(mapping, columns)
+    fingerprint = mapping_fingerprint(mapping, columns, sheet_mappings)
     _set_artifact(execution, "mapping", mapping)
+    _set_artifact(execution, "sheet_mappings", sheet_mappings or {})
     _set_artifact(execution, "mapping_fingerprint", fingerprint)
+    reports = dict(execution.reports or {})
+    reports.pop("validation", None)
+    reports.pop("quality", None)
+    execution.reports = reports
     _set_report(execution, "mapping_confirmed", True)
     _set_report(execution, "mapping_confidence", "heuristic_suggestions_only")
     db.commit()
-    return {"import_id": batch.id, "confirmed": True, "mapping": mapping}
+    return {
+        "import_id": batch.id,
+        "confirmed": True,
+        "mapping": mapping,
+        "sheet_mappings": sheet_mappings or {},
+    }
 
 
 def _assert_can_validate(db: Session, batch: ImportBatch, execution: ETLExecution) -> None:
@@ -498,11 +536,14 @@ def validate_stage(
     cache = cache if cache is not None else {}
     _assert_can_validate(db, batch, execution)
     mapping = confirmed_mapping(db, batch) or {}
+    sheet_mappings = confirmed_sheet_mappings(db, batch)
     fingerprint = _current_fingerprint(db, batch, cache)
     previous = execution.current_stage
     _transition(db, batch, execution, VALIDATING, "validating", finish_stage=previous)
     try:
-        result = validate_extraction(_get_extraction(db, batch, cache), mapping)
+        result = validate_extraction(
+            _get_extraction(db, batch, cache), mapping, sheet_mappings
+        )
         issues = [issue.model_dump() for issue in result.issues]
         attempt = int((execution.reports or {}).get("attempt", 0))
         _set_report(execution, "validation", {
@@ -546,7 +587,10 @@ def quality_stage(
     try:
         if mapping is None:
             mapping = confirmed_mapping(db, batch, required=False) or {}
-        result = compute_quality(batch.id, _get_extraction(db, batch, cache), mapping)
+        sheet_mappings = confirmed_sheet_mappings(db, batch)
+        result = compute_quality(
+            batch.id, _get_extraction(db, batch, cache), mapping, sheet_mappings
+        )
         _set_report(execution, "quality", result.model_dump())
         _mark_stage(execution, "quality", state, finished=True)
         db.commit()
@@ -566,7 +610,7 @@ def _assert_can_load(db: Session, batch: ImportBatch, execution: ETLExecution) -
     if validation.get("valid") is not True:
         raise PipelineConflictError("Successful validation is required before persistence")
     attempt = int((execution.reports or {}).get("attempt", 0))
-    if validation.get("attempt") != attempt:
+    if int(validation.get("attempt", 0)) != attempt:
         raise PipelineConflictError("Validation report belongs to a stale run; validate again")
     fingerprint = _current_fingerprint(db, batch)
     if not fingerprint or validation.get("mapping_fingerprint") != fingerprint:
@@ -586,7 +630,10 @@ def transform_stage(
     _transition(db, batch, execution, TRANSFORMING, "transforming", finish_stage=previous)
     try:
         mapping = confirmed_mapping(db, batch) or {}
-        artifacts = prepare_dataset(_get_extraction(db, batch, cache), mapping)
+        sheet_mappings = confirmed_sheet_mappings(db, batch)
+        artifacts = prepare_dataset(
+            _get_extraction(db, batch, cache), mapping, sheet_mappings
+        )
         for key, path in artifacts.items():
             _set_artifact(execution, key, path)
         _finish_stage(execution, "transforming")
@@ -609,10 +656,11 @@ def load_stage(
     cache = cache if cache is not None else {}
     _assert_can_load(db, batch, execution)
     mapping = confirmed_mapping(db, batch) or {}
+    sheet_mappings = confirmed_sheet_mappings(db, batch)
     extraction = _get_extraction(db, batch, cache)
     previous = execution.current_stage
     if execution.state == VALIDATING:
-        artifacts = prepare_dataset(extraction, mapping)
+        artifacts = prepare_dataset(extraction, mapping, sheet_mappings)
         for key, path in artifacts.items():
             _set_artifact(execution, key, path)
         _transition(db, batch, execution, TRANSFORMING, "transforming", finish_stage=previous)
@@ -623,11 +671,13 @@ def load_stage(
     try:
         prepared = (execution.artifacts or {}).get("prepared")
         if not prepared:
-            artifacts = prepare_dataset(extraction, mapping)
+            artifacts = prepare_dataset(extraction, mapping, sheet_mappings)
             for key, path in artifacts.items():
                 _set_artifact(execution, key, path)
             prepared = artifacts["prepared"]
-        counts = load_canonical(db, workspace_id, extraction, mapping, prepared)
+        counts = load_canonical(
+            db, workspace_id, extraction, mapping, prepared, sheet_mappings
+        )
         _set_report(execution, "load", counts)
         _finish_stage(execution, "loading", load=counts)
         execution.finished_at = _utcnow()
@@ -660,8 +710,22 @@ def get_execution(db: Session, import_id: str, workspace_id: str) -> dict[str, A
         "import_status": batch.status,
         "started_at": _iso(execution.started_at),
         "finished_at": _iso(execution.finished_at),
-        "error": execution.error_text,
-        "stages": execution.stages or {},
+        "error": (
+            "Import processing failed. Review the stage status and retry."
+            if execution.error_text
+            else None
+        ),
+        "stages": {
+            stage: {
+                **details,
+                **(
+                    {"error": "Import processing failed. Review the stage status and retry."}
+                    if details.get("error")
+                    else {}
+                ),
+            }
+            for stage, details in (execution.stages or {}).items()
+        },
         "artifacts": execution.artifacts or {},
         "reports": execution.reports or {},
     }
@@ -691,8 +755,16 @@ def run_pipeline(db: Session, batch: ImportBatch, workspace_id: str) -> dict[str
         resume = RESUME_STAGE[state]
         cache: dict[str, ExtractionResult] = {}
         if resume not in ("extracting", "profiling"):
-            profile = profile_extraction(batch.id, _get_extraction(db, batch, cache))
-            _set_report(execution, "profile", profile.model_dump())
+            extraction = _get_extraction(db, batch, cache)
+            profile = profile_extraction(batch.id, extraction)
+            _set_report(
+                execution,
+                "profile",
+                {
+                    **profile.model_dump(),
+                    "sheet_columns": {sheet.name: list(sheet.columns) for sheet in extraction.sheets},
+                },
+            )
             db.commit()
 
         if not mapping and resume != "extracting":

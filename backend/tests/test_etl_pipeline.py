@@ -40,7 +40,9 @@ def storage(tmp_path, monkeypatch):
     monkeypatch.setattr("app.core.config.get_settings", lambda: settings)
     monkeypatch.setattr("app.etl.extract.get_settings", lambda: settings)
     monkeypatch.setattr("app.etl.transform.get_settings", lambda: settings)
-    monkeypatch.setattr("app.modules.data_ingestion.data_import.service.get_settings", lambda: settings)
+    monkeypatch.setattr(
+        "app.modules.data_ingestion.file_management.service.get_settings", lambda: settings
+    )
 
 
 @pytest.fixture
@@ -559,6 +561,17 @@ def test_etl_execution_id_uses_postgres_uuid(client: TestClient) -> None:
             )
         ).scalar()
     assert data_type == "uuid"
+
+
+def test_legacy_xls_upload_returns_400(client: TestClient) -> None:
+    headers, workspace_id = _auth(client)
+    response = client.post(
+        "/api/v1/imports",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+        files={"file": ("legacy.xls", b"legacy-bytes", "application/vnd.ms-excel")},
+    )
+    assert response.status_code == 400
 
 
 def test_benchmark_script_is_committed() -> None:

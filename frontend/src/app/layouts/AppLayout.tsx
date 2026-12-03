@@ -6,10 +6,10 @@ const navigation = [
     to: "/product",
     dropdown: [
       { label: "Overview", to: "/product/overview" },
-      { label: "Customer Segmentation", to: "/product/segmentation" },
-      { label: "Churn Predictions", to: "/product/predictions" },
-      { label: "Business Intelligence", to: "/product/intelligence" },
-      { label: "Data Import", to: "/product/data-import" },
+      { label: "Customer segmentation", to: "/product/segmentation" },
+      { label: "Churn signals", to: "/product/predictions" },
+      { label: "Business intelligence", to: "/product/intelligence" },
+      { label: "Data import", to: "/product/data-import" },
     ],
   },
   {
@@ -28,10 +28,10 @@ const navigation = [
     to: "/resources",
     dropdown: [
       { label: "Documentation", to: "/resources/docs" },
-      { label: "API Reference", to: "/resources/api" },
+      { label: "API reference", to: "/resources/api" },
       { label: "Blog", to: "/resources/blog" },
-      { label: "Case Studies", to: "/resources/case-studies" },
-      { label: "Help Center", to: "/resources/help" },
+      { label: "Case studies", to: "/resources/case-studies" },
+      { label: "Help center", to: "/resources/help" },
     ],
   },
   { label: "Developers", to: "/developers" },
@@ -45,7 +45,13 @@ export function AppLayout() {
       <header className="app-header">
         <div className="app-header-inner">
           <div className="app-brand">
-            <h1>Nextlytics</h1>
+            <h1>
+              <img
+                src="/Nextlytics_logo_text_nobg.png"
+                alt="Nextlytics"
+                className="app-brand-logo"
+              />
+            </h1>
           </div>
           <nav aria-label="Primary navigation" className="app-nav">
             {navigation.map((item) =>
@@ -77,6 +83,14 @@ export function AppLayout() {
               )
             )}
           </nav>
+          <div className="app-header-actions">
+            <NavLink to="/login" className="app-cta app-cta--ghost">
+              Sign in
+            </NavLink>
+            <NavLink to="/register" className="app-cta app-cta--primary">
+              Get started
+            </NavLink>
+          </div>
         </div>
         <hr className="app-header-rule" />
       </header>
@@ -87,7 +101,7 @@ export function AppLayout() {
         <div className="footer-content">
           <div className="footer-brand">
             <p className="footer-logo">Nextlytics</p>
-            <p>Turn customer data into clear, actionable intelligence.</p>
+            <p>Customer intelligence that makes the next decision clearer.</p>
           </div>
           <div className="footer-group">
             <p className="footer-heading">Platform</p>
@@ -98,13 +112,13 @@ export function AppLayout() {
           <div className="footer-group">
             <p className="footer-heading">Workspace</p>
             <NavLink to="/settings">Settings</NavLink>
-            <span>Secure workspace context</span>
-            <span>CSV and Excel ready</span>
+            <span>Workspace-scoped data</span>
+            <span>CSV and XLSX import</span>
           </div>
         </div>
         <div className="footer-bottom">
           <span>Customer intelligence workspace</span>
-          <span>Built for better business decisions.</span>
+          <span>Beyond Customer Data.</span>
         </div>
       </footer>
     </div>

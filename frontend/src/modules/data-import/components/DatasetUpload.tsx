@@ -17,9 +17,14 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function formatExtension(file: File): string {
+  const extension = extensionOf(file).replace(".", "");
+  return extension ? extension.toUpperCase() : "FILE";
+}
+
 function validateFile(file: File): string | null {
   if (!acceptedDatasetExtensions.includes(extensionOf(file) as (typeof acceptedDatasetExtensions)[number])) {
-    return "Choose a CSV, XLSX or XLS file.";
+    return "Choose a CSV or XLSX file.";
   }
   if (file.size > maxDatasetSizeBytes) {
     return "Files must be 25 MB or smaller.";
@@ -27,46 +32,72 @@ function validateFile(file: File): string | null {
   return null;
 }
 
+function fileKey(file: File): string {
+  return `${file.name}:${file.size}:${file.lastModified}`;
+}
+
 export function DatasetUpload({ onUpload }: DatasetUploadProps) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [state, setState] = useState<UploadState>("idle");
 
-  function selectFile(nextFile: File | undefined) {
-    if (!nextFile) return;
-    const validationError = validateFile(nextFile);
+  function addFiles(incoming: File[]) {
+    if (incoming.length === 0) return;
+
+    const valid: File[] = [];
+    let validationError: string | null = null;
+    for (const file of incoming) {
+      const message = validateFile(file);
+      if (message) {
+        validationError = message;
+        continue;
+      }
+      valid.push(file);
+    }
+
     setError(validationError);
     setState("idle");
-    setFile(validationError ? null : nextFile);
+    setFiles((current) => {
+      const seen = new Set(current.map(fileKey));
+      const merged = [...current];
+      for (const file of valid) {
+        const key = fileKey(file);
+        if (!seen.has(key)) {
+          seen.add(key);
+          merged.push(file);
+        }
+      }
+      return merged;
+    });
   }
 
   function handleInputChange(event: ChangeEvent<HTMLInputElement>) {
-    selectFile(event.target.files?.[0]);
+    addFiles(Array.from(event.target.files ?? []));
     event.target.value = "";
   }
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setIsDragging(false);
-    selectFile(event.dataTransfer.files[0]);
+    addFiles(Array.from(event.dataTransfer.files));
   }
 
-  function removeFile() {
-    setFile(null);
+  function removeFile(index: number) {
+    setFiles((current) => current.filter((_, position) => position !== index));
     setError(null);
     setState("idle");
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!file || !onUpload) return;
+    if (files.length === 0 || !onUpload) return;
 
     setError(null);
     setState("uploading");
     try {
-      await onUpload(file);
+      await onUpload(files);
       setState("success");
     } catch (uploadError) {
       setState("error");
@@ -79,7 +110,7 @@ export function DatasetUpload({ onUpload }: DatasetUploadProps) {
   return (
     <form className="upload-card" onSubmit={handleSubmit}>
       <div
-        className={`upload-zone${isDragging ? " is-dragging" : ""}${file ? " has-file" : ""}`}
+        className={`upload-zone${isDragging ? " is-dragging" : ""}${files.length > 0 ? " has-file" : ""}`}
         onDragEnter={(event) => {
           event.preventDefault();
           setIsDragging(true);
@@ -90,44 +121,71 @@ export function DatasetUpload({ onUpload }: DatasetUploadProps) {
         }}
         onDrop={handleDrop}
       >
-        <input
-          ref={inputRef}
-          className="visually-hidden"
-          type="file"
-          aria-label="Dataset file"
-          accept=".csv,.xlsx,.xls"
-          onChange={handleInputChange}
-          disabled={isUploading}
-        />
-        <div className="upload-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" role="presentation">
-            <path d="M12 16V4m0 0L7 9m5-5 5 5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" />
-          </svg>
+        <div className="upload-rail-slot">
+          {files.length > 0 ? (
+            <aside className="upload-file-rail" aria-label="Selected files">
+              <ul className="upload-file-list">
+                {files.map((file, index) => (
+                  <li key={fileKey(file)} className="upload-file-card" title={file.name}>
+                    <span className="upload-file-ext">{formatExtension(file)}</span>
+                    <span className="upload-file-name">{file.name}</span>
+                    <span className="upload-file-size">{formatSize(file.size)}</span>
+                    <button
+                      type="button"
+                      className="upload-file-remove"
+                      aria-label={`Remove ${file.name}`}
+                      onClick={() => removeFile(index)}
+                      disabled={isUploading}
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </aside>
+          ) : null}
         </div>
-        <h3>{file ? "Dataset ready to upload" : "Bring your customer data to life"}</h3>
-        <p>Drag and drop your file here, or browse from your computer.</p>
-        <button type="button" className="button button-secondary" onClick={() => inputRef.current?.click()} disabled={isUploading}>
-          Browse files
-        </button>
-        <small>CSV, XLSX or XLS · Maximum 25 MB</small>
+
+        <div className="upload-zone-main">
+          <input
+            ref={inputRef}
+            className="visually-hidden"
+            type="file"
+            aria-label="Dataset file"
+            accept=".csv,.xlsx"
+            multiple
+            onChange={handleInputChange}
+            disabled={isUploading}
+          />
+          <div className="upload-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" role="presentation">
+              <path d="M12 16V4m0 0L7 9m5-5 5 5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" />
+            </svg>
+          </div>
+          <h3>
+            {files.length > 0
+              ? `${files.length} ${files.length === 1 ? "file" : "files"} ready to upload`
+              : "Start with your customer data"}
+          </h3>
+          <p>Drag and drop your files here, or choose them from your computer.</p>
+          <button
+            type="button"
+            className="button button-secondary"
+            onClick={() => inputRef.current?.click()}
+            disabled={isUploading}
+          >
+            Browse files
+          </button>
+          <small>CSV or XLSX · Up to 25 MB per file</small>
+        </div>
+
+        <div className="upload-rail-slot upload-rail-slot--spacer" aria-hidden="true" />
       </div>
 
-      {file && (
-        <div className="selected-file" aria-live="polite">
-          <div>
-            <strong>{file.name}</strong>
-            <span>{formatSize(file.size)}</span>
-          </div>
-          <button type="button" className="text-button" onClick={removeFile} disabled={isUploading}>
-            Remove
-          </button>
-        </div>
-      )}
-
       {error && <p className="upload-feedback upload-feedback-error" role="alert">{error}</p>}
-      {state === "success" && <p className="upload-feedback upload-feedback-success" role="status">Upload started. Your dataset is being prepared.</p>}
-      <button className="button button-primary upload-submit" type="submit" disabled={!file || !onUpload || isUploading}>
-        {isUploading ? "Uploading..." : "Start analysis"}
+      {state === "success" && <p className="upload-feedback upload-feedback-success" role="status">Upload started. Next, map your fields so we can validate the data.</p>}
+      <button className="button button-primary upload-submit" type="submit" disabled={files.length === 0 || !onUpload || isUploading}>
+        {isUploading ? "Uploading..." : "Upload And Next"}
       </button>
     </form>
   );

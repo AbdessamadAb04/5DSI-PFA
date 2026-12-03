@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
-from sqlalchemy import ForeignKey, String, Text, DateTime, Integer, JSON, UniqueConstraint
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import ForeignKey, String, Text, DateTime, Integer, JSON, UniqueConstraint, text
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 from app.shared.enums.import_status import ImportStatus
@@ -41,6 +41,9 @@ class MappingConfig(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     import_batch_id: Mapped[str] = mapped_column(ForeignKey("import_batches.id", ondelete="CASCADE"), index=True)
     mapping: Mapped[dict] = mapped_column(JSON)
+    sheet_mappings: Mapped[dict | None] = mapped_column(
+        JSONB, nullable=True, server_default=text("'{}'::jsonb")
+    )
     confirmed: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -48,7 +51,7 @@ class MappingConfig(Base):
 class ETLExecution(Base):
     __tablename__ = "etl_executions"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4()))
     import_batch_id: Mapped[str] = mapped_column(ForeignKey("import_batches.id", ondelete="CASCADE"), index=True)
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
     state: Mapped[str] = mapped_column(String(40), default="PENDING", index=True)

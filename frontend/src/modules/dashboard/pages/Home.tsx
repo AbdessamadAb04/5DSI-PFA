@@ -1,9 +1,10 @@
-import type { ReactNode } from "react";
+﻿import type { ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 import { DatasetUpload } from "@/modules/data-import/components/DatasetUpload";
 import { uploadDataset } from "@/modules/data-import/services/import-service";
 import { environment } from "@/app/config/environment";
 
-/* ── Static data ───────────────────────────────────────────────────── */
+/* â”€â”€ Static data â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 interface Step {
   num: string;
@@ -17,29 +18,29 @@ const steps: Step[] = [
     num: "01",
     title: "Import your dataset",
     description:
-      "Upload a CSV, XLSX, or XLS file containing your customer records. We validate the file client-side before anything is sent.",
-    detail: "Expected columns: customer ID, purchase dates, amounts, product categories, region.",
+      "Add a CSV or XLSX file with your customer and order records. We check the file before anything is uploaded.",
+    detail: "Expected fields: customer ID, purchase dates, amounts, product categories, region.",
   },
   {
     num: "02",
-    title: "Map & validate columns",
+    title: "Map and validate fields",
     description:
-      "Tell Nextlytics which columns map to which concepts. We flag inconsistencies and missing values before processing begins.",
-    detail: "No data leaves your workspace until validation passes.",
+      "Confirm how your columns match Nextlytics fields. We flag missing values and inconsistencies before the data moves forward.",
+    detail: "Nothing is saved until validation passes.",
   },
   {
     num: "03",
-    title: "Explore customer analytics",
+    title: "Review data quality",
     description:
-      "Browse pre-built dashboards showing RFM scores, cohort behaviour, revenue trends, and geographic breakdowns.",
-    detail: "All charts are exportable as PNG or CSV.",
+      "See how complete, unique and consistent your data is, and fix what needs attention before analysis.",
+    detail: "Quality checks cover completeness, uniqueness, validity and consistency.",
   },
   {
     num: "04",
-    title: "Generate segments & churn predictions",
+    title: "Act on customer insight",
     description:
-      "Run our ML pipeline to cluster customers into actionable segments and score each one for churn likelihood.",
-    detail: "Results refresh automatically with every new import.",
+      "Use RFM scores, customer segments and churn signals to focus retention, upsell and reactivation efforts.",
+    detail: "Recommendations connect each insight to a practical next step.",
   },
 ];
 
@@ -57,8 +58,8 @@ const features: Feature[] = [
         <path d="M12 2v3M12 19v3M4.22 4.22l2.12 2.12M17.66 17.66l2.12 2.12M2 12h3M19 12h3M4.22 19.78l2.12-2.12M17.66 6.34l2.12-2.12" />
       </svg>
     ),
-    label: "Smart Segmentation",
-    desc: "Cluster your customers by behaviour, value, and lifecycle stage — automatically, without writing a single query.",
+    label: "Customer segmentation",
+    desc: "Group customers by behaviour, value and lifecycle stage so every team can act on a shared view.",
   },
   {
     icon: (
@@ -66,8 +67,8 @@ const features: Feature[] = [
         <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
       </svg>
     ),
-    label: "Churn Prediction",
-    desc: "Machine-learning scores that flag at-risk customers weeks before they disengage — giving your team time to act.",
+    label: "Churn signals",
+    desc: "Risk scores show which customers may need attention, helping your team prioritise retention work.",
   },
   {
     icon: (
@@ -76,8 +77,8 @@ const features: Feature[] = [
         <path d="M3 9h18M9 21V9" />
       </svg>
     ),
-    label: "Business Intelligence",
-    desc: "Live dashboards with KPIs, cohort analysis, revenue attribution, and trend detection across all your imports.",
+    label: "Business intelligence",
+    desc: "Clear views of revenue, cohorts and customer trends turn confirmed data into business context.",
   },
   {
     icon: (
@@ -85,8 +86,8 @@ const features: Feature[] = [
         <path d="M12 20h9M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z" />
       </svg>
     ),
-    label: "AI Recommendations",
-    desc: "Personalised next-best-action suggestions powered entirely by your own customer data — no generic advice.",
+    label: "Recommended actions",
+    desc: "Practical next steps based on segment, value and risk â€” grounded in your own customer data.",
   },
 ];
 
@@ -105,40 +106,50 @@ const formats: FileFormat[] = [
   {
     ext: "XLSX",
     note: "Excel 2007 and later",
-    tip: "First sheet is used by default. Remove merged cells before uploading.",
-  },
-  {
-    ext: "XLS",
-    note: "Legacy Excel format",
-    tip: "Automatically converted on import. Max 25 MB still applies.",
+    tip: "Each sheet can be mapped separately before validation.",
   },
 ];
 
-/* ── Component ─────────────────────────────────────────────────────── */
+/* â”€â”€ Component â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 export function Home() {
+  const navigate = useNavigate();
   const upload = environment.workspaceId
-    ? (file: File) =>
-        uploadDataset(file, environment.workspaceId as string).then(() => undefined)
+    ? async (files: File[]) => {
+        const workspaceId = environment.workspaceId as string;
+        let lastImportId: string | null = null;
+        for (const file of files) {
+          const result = await uploadDataset(file, workspaceId);
+          lastImportId = result.id;
+        }
+        if (lastImportId) navigate(`/imports/${lastImportId}`);
+      }
     : undefined;
 
   return (
     <div className="home-page">
 
-      {/* ── Hero ────────────────────────────────────────────────── */}
+      {/* â”€â”€ Hero â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
       <section className="home-hero">
-        <span className="home-eyebrow-badge">Customer intelligence workspace</span>
-        <h2>Turn customer data into<br />your next best decision.</h2>
+        <span className="home-eyebrow-badge">
+          Beyond Your CRM Data
+        </span>
+        <h2>
+          Turn Customer Data Into
+          <br />
+          Your <span className="home-headline-highlight">Next</span> Best Decision.
+        </h2>
         <p className="home-description">
-          Import your customer dataset and move from raw records to clear segments,
-          churn signals and actionable business intelligence — in minutes, not months.
+          Bring your customer and order data together, validate it with confidence and turn it
+          into segments, churn signals and practical next steps.
         </p>
       </section>
 
-      {/* ── Dataset upload ──────────────────────────────────────── */}
+      {/* â”€â”€ Dataset upload â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
       <DatasetUpload onUpload={upload} />
 
-      {/* ── CubixStudio attribution ─────────────────────────────── */}
+
+      {/* â”€â”€ CubixStudio attribution â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
       <div className="cubix-attribution" aria-label="Brand attribution">
         <span className="cubix-rule" aria-hidden="true" />
         <span className="cubix-inner">
@@ -148,7 +159,54 @@ export function Home() {
         <span className="cubix-rule" aria-hidden="true" />
       </div>
 
-      {/* ── Getting started — independent section ───────────────────── */}
+      {/* â”€â”€ Capabilities â€” premium benefit blocks â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+      <section className="home-capabilities-section" aria-label="Nextlytics capabilities">
+        <div className="home-capabilities-header">
+          <h2 className="home-capabilities-title">Your customer data, turned into decisions.</h2>
+          <p className="home-capabilities-sub">
+            Import once, confirm the data, and act on clear segments and churn signals â€” without adding a data team.
+          </p>
+        </div>
+        <div className="home-capabilities-grid">
+          <article className="home-capability-card home-capability-card--pain">
+            <div className="home-capability-icon home-capability-icon--pain">
+              <svg viewBox="0 0 24 24" role="presentation"><path d="M13 16h-1v-4h-1v1h-5v-1h-1v4h-1v2h5v2h5v-2h5zM12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg>
+            </div>
+            <h3>The data challenges holding teams back</h3>
+            <p>Customer data often lives across spreadsheets, exports and CRMs without a single source of truth. Churn shows up late, segments stay generic, and insight depends on technical teams.</p>
+          </article>
+          <article className="home-capability-card">
+            <div className="home-capability-icon">
+              <svg viewBox="0 0 24 24" role="presentation"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg>
+            </div>
+            <h3>Unified customer data</h3>
+            <p>Upload a CSV or XLSX file once. We validate, map and save it to your workspace.</p>
+          </article>
+          <article className="home-capability-card">
+            <div className="home-capability-icon">
+              <svg viewBox="0 0 24 24" role="presentation"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg>
+            </div>
+            <h3>Early churn signals</h3>
+            <p>Churn scores help you see where attention is needed, so your team can act with context.</p>
+          </article>
+          <article className="home-capability-card">
+            <div className="home-capability-icon">
+              <svg viewBox="0 0 24 24" role="presentation"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM12 20c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg>
+            </div>
+            <h3>Automatic segmentation</h3>
+            <p>Group customers by behaviour, value and lifecycle stage without manual analysis.</p>
+          </article>
+          <article className="home-capability-card">
+            <div className="home-capability-icon">
+              <svg viewBox="0 0 24 24" role="presentation"><path d="M9 19V6h1L12 2z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="none"/><path d="M12 18v-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="none"/><path d="M12 6v12M4 9h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg>
+            </div>
+            <h3>Clear business view</h3>
+            <p>RFM, cohort, revenue and geographic views turn confirmed data into priorities.</p>
+          </article>
+        </div>
+      </section>
+
+      {/* â”€â”€ Getting started â€” independent section â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
       <section className="home-panel-grid home-panel-grid--single" aria-label="Onboarding steps">
         <div className="home-panel">
           <div className="panel-header">
@@ -175,7 +233,7 @@ export function Home() {
         </div>
       </section>
 
-      {/* ── Glassmorphism panels ────────────────────────────────── */}
+      {/* â”€â”€ Glassmorphism panels â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
       <section className="home-panel-grid home-panel-grid--single" aria-label="Workspace overview">
 
         {/* Recent imports panel */}
@@ -187,7 +245,7 @@ export function Home() {
             </div>
             <span className="panel-live-badge">
               <span className="panel-live-dot" aria-hidden="true" />
-              Live
+              Workspace
             </span>
           </div>
           <div className="imports-empty">
@@ -205,29 +263,29 @@ export function Home() {
             <div className="imports-empty-text">
               <strong>No imports yet</strong>
               <p>
-                Once you upload a dataset, each import appears here as a card showing its
-                status, row count, validation score, and links to its analysis.
+                When you import a dataset, it appears here with its status, row count,
+                quality score and next steps.
               </p>
             </div>
             <ul className="imports-hints">
-              <li><span className="hint-dot" aria-hidden="true" />Each import is versioned and timestamped</li>
-              <li><span className="hint-dot" aria-hidden="true" />Re-run analysis any time without re-uploading</li>
-              <li><span className="hint-dot" aria-hidden="true" />Archive or delete imports from this panel</li>
-              <li><span className="hint-dot" aria-hidden="true" />Compare two imports side-by-side to track change</li>
+              <li><span className="hint-dot" aria-hidden="true" />Each import keeps its validation and quality results</li>
+              <li><span className="hint-dot" aria-hidden="true" />Return to an import to continue mapping or review</li>
+              <li><span className="hint-dot" aria-hidden="true" />Imports stay scoped to your workspace</li>
+              <li><span className="hint-dot" aria-hidden="true" />Use the latest import to keep analysis current</li>
             </ul>
           </div>
         </div>
 
       </section>
 
-      {/* ── Feature highlights — dark section ───────────────────── */}
+      {/* â”€â”€ Feature highlights â€” dark section â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
       <section className="home-features" aria-label="Platform capabilities">
         <div className="home-features-header">
-          <p className="eyebrow eyebrow--light">What you'll unlock</p>
-          <h3>Everything your team needs<br />to understand customers</h3>
+          <p className="eyebrow eyebrow--light">What you can do</p>
+          <h3>Understand customers.<br />Act sooner.</h3>
           <p className="home-features-sub">
-            Nextlytics runs your data through a fully automated intelligence pipeline —
-            no SQL, no data-science degree required.
+            Nextlytics turns validated customer data into segments, churn signals and practical
+            next steps â€” with a repeatable process your team can trust.
           </p>
         </div>
         <div className="feature-grid">
@@ -241,14 +299,14 @@ export function Home() {
         </div>
       </section>
 
-      {/* ── File format guide ───────────────────────────────────── */}
+      {/* â”€â”€ File format guide â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
       <section className="home-format-guide" aria-label="Supported file formats">
         <div className="format-guide-header">
           <p className="eyebrow">File formats</p>
           <h3>What files can I import?</h3>
           <p className="format-guide-sub">
-            Three formats accepted, validated client-side before any upload begins.
-            Maximum&nbsp;25&nbsp;MB.
+            CSV and XLSX files up to 25 MB each. Files are checked before upload and mapped
+            before anything is saved.
           </p>
         </div>
         <div className="format-list">

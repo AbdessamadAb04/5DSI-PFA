@@ -23,6 +23,7 @@ class ProfileColumn(BaseModel):
     sample_values: list[str]
     suggested_field: str | None
     suggestions: list[str]
+    suggestion_confidences: dict[str, float] = {}
 
 
 class StructureDetection(BaseModel):
@@ -58,6 +59,7 @@ class QualityIssue(BaseModel):
     severity: str
     count: int
     description: str
+    suggested_correction: str | None = None
 
 
 class QualityResult(BaseModel):

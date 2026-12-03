@@ -1,14 +1,33 @@
 :root {
   font-family: Inter, ui-sans-serif, system-ui, sans-serif;
-  color: #172033;
-  background: #f5f7fb;
+  color: var(--ink);
+  background: var(--background);
   line-height: 1.5;
   font-synthesis: none;
-}
 
-:root {
+  --primary-color: #7956d8;
+  --darker-primary-color: #5009bb;
+  --brand-primary: var(--primary-color);
+  --brand-twin: #302448;
+  --brand-secondary: #1b7d78;
+  --background: #f4f6fa;
   --surface: #ffffff;
-  --border: #dfe5ef;
-  --muted: #64748b;
-  --accent: #2563eb;
+  --ink: #302448;
+  --muted: #6b647a;
+  --border: #e3dfec;
+  --border-strong: #d4cce3;
+
+  --accent: var(--brand-primary);
+  --accent-strong: #302448;
+  --accent-rgb: 121, 86, 216;
+  --accent-soft: #f2eefc;
+  --accent-tint: #e9e2f9;
+  --accent-border: #d7cbf1;
+  --accent-light: #cbbcf3;
+
+  --secondary: var(--brand-secondary);
+  --secondary-rgb: 27, 125, 120;
+  --secondary-strong: color-mix(in srgb, var(--secondary) 76%, #0b2b29);
+  --secondary-soft: color-mix(in srgb, var(--secondary) 9%, #ffffff);
+  --secondary-border: color-mix(in srgb, var(--secondary) 28%, #ffffff);
 }

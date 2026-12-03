@@ -1,12 +1,16 @@
 import { environment } from "@/app/config/environment";
 
+export const ACCESS_TOKEN_STORAGE_KEY = "nextlytics.accessToken";
+
 export class ApiError extends Error {
   readonly status: number;
+  readonly detail: unknown;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, detail: unknown = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -14,9 +18,42 @@ type RequestOptions = Omit<RequestInit, "body"> & {
   body?: BodyInit | Record<string, unknown> | null;
 };
 
+function getAccessToken(): string | null {
+  const envToken = import.meta.env.VITE_AUTH_TOKEN;
+  if (envToken) return envToken;
+  if (typeof localStorage !== "undefined") {
+    return localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
+  }
+  return null;
+}
+
+function messageFromDetail(detail: unknown, fallback: string): string {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    const descriptions = detail
+      .map((item) => {
+        if (item && typeof item === "object" && "description" in item) {
+          return String((item as { description: unknown }).description);
+        }
+        return String(item);
+      })
+      .filter(Boolean);
+    return descriptions.join("; ") || fallback;
+  }
+  if (detail && typeof detail === "object" && "error" in detail) {
+    return String((detail as { error: unknown }).error);
+  }
+  return fallback;
+}
+
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers = new Headers(options.headers);
   headers.set("Accept", "application/json");
+
+  const token = getAccessToken();
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
 
   let body = options.body;
   if (body && typeof body === "object" && !(body instanceof FormData) && !(body instanceof Blob)) {
@@ -31,8 +68,19 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   });
 
   if (!response.ok) {
-    const message = await response.text();
-    throw new ApiError(message || "The API request failed.", response.status);
+    const text = await response.text();
+    let payload: unknown = text;
+    try {
+      payload = text ? JSON.parse(text) : null;
+    } catch {
+      payload = text;
+    }
+    const detail =
+      payload && typeof payload === "object" && "detail" in payload
+        ? (payload as { detail: unknown }).detail
+        : payload;
+    const message = messageFromDetail(detail, "The API request failed.");
+    throw new ApiError(message, response.status, detail);
   }
 
   if (response.status === 204) {

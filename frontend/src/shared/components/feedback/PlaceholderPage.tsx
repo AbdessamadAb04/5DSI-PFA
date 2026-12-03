@@ -5,9 +5,9 @@ type PlaceholderPageProps = {
 export function PlaceholderPage({ title }: PlaceholderPageProps) {
   return (
     <section className="page-card">
-      <p className="eyebrow">Module</p>
+      <p className="eyebrow">Planned module</p>
       <h2>{title}</h2>
-      <p>This module is scaffolded and ready for its documented API contract.</p>
+      <p>This area is being prepared. It will connect to the documented API contract and your workspace data.</p>
     </section>
   );
 }

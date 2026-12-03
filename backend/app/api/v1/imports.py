@@ -47,7 +47,7 @@ def upload_import(
     except UploadValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail="The upload could not be processed.") from exc
 
 
 @router.get("/{import_id}", response_model=ImportResponse)
@@ -77,7 +77,7 @@ def compute_profile(
     except PipelineConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail="The import profile could not be generated.") from exc
 
 
 @router.get("/{import_id}/mapping")
@@ -85,6 +85,7 @@ def get_mapping(import_id: str, workspace_id: str, db: Session = Depends(get_db)
     batch = _batch_for(db, import_id, workspace.id)
     profile = pipeline.profile_snapshot(db, batch)
     confirmed = pipeline.confirmed_mapping(db, batch, required=False) or {}
+    confirmed_sheets = pipeline.confirmed_sheet_mappings(db, batch) or {}
     artifacts = {}
     execution = db.query(pipeline.ETLExecution).filter(pipeline.ETLExecution.import_batch_id == batch.id).first()
     if execution:
@@ -93,6 +94,7 @@ def get_mapping(import_id: str, workspace_id: str, db: Session = Depends(get_db)
         "import_id": import_id,
         "suggestions": {item["original_name"]: item["suggested_field"] for item in profile["columns"]},
         "mapping": confirmed,
+        "sheet_mappings": confirmed_sheets,
         "not_available": profile["not_available"],
         "artifacts": artifacts,
     }
@@ -108,11 +110,13 @@ def confirm_mapping(
 ):
     batch = _batch_for(db, import_id, workspace.id)
     try:
-        return pipeline.confirm_mapping_stage(db, batch, payload.mappings)
+        return pipeline.confirm_mapping_stage(
+            db, batch, payload.mappings, payload.sheet_mappings
+        )
     except PipelineConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail="The mapping could not be confirmed.") from exc
 
 
 @router.get("/{import_id}/quality", response_model=QualityResponse)
@@ -143,7 +147,7 @@ def compute_quality(
     try:
         result = pipeline.quality_stage(db, batch, mapping)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail="Quality could not be computed for this import.") from exc
     return QualityResponse(
         import_id=result.import_id,
         score=result.score,
@@ -172,7 +176,7 @@ def validate_import(
     except PipelineValidationError as exc:
         raise HTTPException(status_code=422, detail=exc.issues) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail="Validation could not be completed for this import.") from exc
     return {"import_id": import_id, "valid": True, "issues": [issue.model_dump() for issue in result.issues]}
 
 
@@ -196,7 +200,7 @@ def clean_import(
     except PipelineConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail="The import could not be persisted. Revalidate and retry.") from exc
 
 
 @router.get("/{import_id}/execution")
@@ -222,4 +226,4 @@ def run_import(
     except PipelineValidationError as exc:
         raise HTTPException(status_code=422, detail=exc.issues) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail="The import could not be processed. Review the current stage and retry.") from exc

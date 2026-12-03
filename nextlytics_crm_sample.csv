@@ -1,0 +1,61 @@
+customer_id,customer_name,email,phone,registration_date,order_id,order_date,status,total_amount,product_id,sku,category,unit_price,quantity,region
+CUST-007,Camille Dubois,camille.dubois@example.com,+33600000007,2024-03-24,ORD-0001,2024-05-14,completed,900.00,PROD-10,SKU-SV-001,Services,450.00,2,Ile-de-France
+CUST-007,Camille Dubois,camille.dubois@example.com,+33600000007,2024-03-24,ORD-0002,2024-06-26,completed,360.00,PROD-09,SKU-AC-003,Accessories,45.00,8,Ile-de-France
+CUST-012,Imane Alaoui,imane.alaoui@example.com,+212600000012,2024-02-23,ORD-0003,2024-07-02,completed,516.00,PROD-02,SKU-SW-002,Software,129.00,4,Casablanca-Settat
+CUST-010,Julie Martin,julie.martin@example.com,+33600000010,2024-06-06,ORD-0004,2024-08-08,completed,419.93,PROD-07,SKU-AC-001,Accessories,59.99,7,Auvergne-Rhone-Alpes
+CUST-010,Julie Martin,julie.martin@example.com,+33600000010,2024-06-06,ORD-0005,2024-10-27,completed,900.00,PROD-10,SKU-SV-001,Services,450.00,2,Auvergne-Rhone-Alpes
+CUST-007,Camille Dubois,camille.dubois@example.com,+33600000007,2024-03-24,ORD-0006,2024-11-26,cancelled,149.00,PROD-06,SKU-HW-002,Hardware,74.50,2,Ile-de-France
+CUST-003,Sara Lahlou,sara.lahlou@example.com,+212600000003,2024-06-15,ORD-0007,2024-12-18,completed,1200.00,PROD-14,SKU-TR-002,Training,600.00,2,Marrakech-Safi
+CUST-008,Nadia Chraibi,nadia.chraibi@example.com,+212600000008,2024-04-11,ORD-0008,2024-12-19,cancelled,387.00,PROD-02,SKU-SW-002,Software,129.00,3,Tanger-Tetouan-Al Hoceima
+CUST-010,Julie Martin,julie.martin@example.com,+33600000010,2024-06-06,ORD-0009,2024-12-28,cancelled,223.50,PROD-06,SKU-HW-002,Hardware,74.50,3,Auvergne-Rhone-Alpes
+CUST-009,Omar Bennani,omar.bennani@example.com,+212600000009,2024-09-06,ORD-0010,2025-03-03,completed,1600.00,PROD-11,SKU-SV-002,Services,800.00,2,Fes-Meknes
+CUST-015,Lucas Petit,lucas.petit@example.com,+33600000015,2024-04-23,ORD-0011,2025-03-15,completed,479.92,PROD-07,SKU-AC-001,Accessories,59.99,8,Occitanie
+CUST-015,Lucas Petit,lucas.petit@example.com,+33600000015,2024-04-23,ORD-0012,2025-04-20,completed,269.70,PROD-05,SKU-HW-001,Hardware,89.90,3,Occitanie
+CUST-010,Julie Martin,julie.martin@example.com,+33600000010,2024-06-06,ORD-0013,2025-05-28,completed,99.00,PROD-12,SKU-SV-003,Services,99.00,1,Auvergne-Rhone-Alpes
+CUST-007,Camille Dubois,camille.dubois@example.com,+33600000007,2024-03-24,ORD-0014,2025-07-10,completed,474.00,PROD-03,SKU-SW-003,Software,79.00,6,Ile-de-France
+CUST-009,Omar Bennani,omar.bennani@example.com,+212600000009,2024-09-06,ORD-0015,2025-07-10,completed,1200.00,PROD-14,SKU-TR-002,Training,600.00,2,Fes-Meknes
+CUST-004,Karim Tazi,karim.tazi@example.com,+212600000004,2024-09-10,ORD-0016,2025-07-20,completed,372.50,PROD-06,SKU-HW-002,Hardware,74.50,5,Casablanca-Settat
+CUST-012,Imane Alaoui,imane.alaoui@example.com,+212600000012,2024-02-23,ORD-0017,2025-07-27,completed,297.00,PROD-12,SKU-SV-003,Services,99.00,3,Casablanca-Settat
+CUST-004,Karim Tazi,karim.tazi@example.com,+212600000004,2024-09-10,ORD-0018,2025-08-04,completed,1600.00,PROD-11,SKU-SV-002,Services,800.00,2,Casablanca-Settat
+CUST-004,Karim Tazi,karim.tazi@example.com,+212600000004,2024-09-10,ORD-0019,2025-08-23,cancelled,300.00,PROD-15,SKU-TR-003,Training,150.00,2,Casablanca-Settat
+CUST-003,Sara Lahlou,sara.lahlou@example.com,+212600000003,2024-06-15,ORD-0020,2025-08-28,completed,800.00,PROD-11,SKU-SV-002,Services,800.00,1,Marrakech-Safi
+CUST-008,Nadia Chraibi,nadia.chraibi@example.com,+212600000008,2024-04-11,ORD-0021,2025-09-03,completed,295.00,PROD-04,SKU-SW-004,Software,59.00,5,Tanger-Tetouan-Al Hoceima
+CUST-010,Julie Martin,julie.martin@example.com,+33600000010,2024-06-06,ORD-0022,2025-09-27,completed,900.00,PROD-10,SKU-SV-001,Services,450.00,2,Auvergne-Rhone-Alpes
+CUST-018,Emma Roussel,emma.roussel@example.com,+33600000018,2025-07-19,ORD-0023,2025-10-07,completed,700.00,PROD-13,SKU-TR-001,Training,350.00,2,Auvergne-Rhone-Alpes
+CUST-009,Omar Bennani,omar.bennani@example.com,+212600000009,2024-09-06,ORD-0024,2025-11-29,cancelled,119.00,PROD-08,SKU-AC-002,Accessories,119.00,1,Fes-Meknes
+CUST-019,Adam Tremblay,adam.tremblay@example.com,+15145550119,2025-09-26,ORD-0025,2025-12-05,completed,118.00,PROD-04,SKU-SW-004,Software,59.00,2,Quebec
+CUST-021,Noah Peeters,noah.peeters@example.com,+32470000021,2024-12-17,ORD-0026,2025-12-12,cancelled,450.00,PROD-15,SKU-TR-003,Training,150.00,3,Bruxelles-Capitale
+CUST-003,Sara Lahlou,sara.lahlou@example.com,+212600000003,2024-06-15,ORD-0027,2025-12-19,completed,900.00,PROD-10,SKU-SV-001,Services,450.00,2,Marrakech-Safi
+CUST-011,Thomas Leroy,thomas.leroy@example.com,+33600000011,2024-12-10,ORD-0028,2025-12-25,completed,450.00,PROD-15,SKU-TR-003,Training,150.00,3,Bretagne
+CUST-021,Noah Peeters,noah.peeters@example.com,+32470000021,2024-12-17,ORD-0029,2026-01-16,completed,599.90,PROD-07,SKU-AC-001,Accessories,59.99,10,Bruxelles-Capitale
+CUST-023,Rachid Ouazzani,rachid.ouazzani@example.com,+212600000023,2025-08-03,ORD-0030,2026-02-02,completed,1600.00,PROD-11,SKU-SV-002,Services,800.00,2,Casablanca-Settat
+CUST-022,Manon Janssens,manon.janssens@example.com,+32470000022,2025-09-18,ORD-0031,2026-02-22,completed,392.00,PROD-01,SKU-SW-001,Software,49.00,8,Bruxelles-Capitale
+CUST-006,Hugo Lambert,hugo.lambert@example.com,+33600000006,2024-07-02,ORD-0032,2026-03-05,completed,59.00,PROD-04,SKU-SW-004,Software,59.00,1,Occitanie
+CUST-005,Lina Moreau,lina.moreau@example.com,+33600000005,2024-07-30,ORD-0033,2026-03-07,completed,99.00,PROD-12,SKU-SV-003,Services,99.00,1,Ile-de-France
+CUST-020,Lea Gagnon,lea.gagnon@example.com,+15145550120,2025-08-07,ORD-0034,2026-03-24,completed,450.00,PROD-09,SKU-AC-003,Accessories,45.00,10,Quebec
+CUST-019,Adam Tremblay,adam.tremblay@example.com,+15145550119,2025-09-26,ORD-0035,2026-04-09,completed,359.60,PROD-05,SKU-HW-001,Hardware,89.90,4,Quebec
+CUST-023,Rachid Ouazzani,rachid.ouazzani@example.com,+212600000023,2025-08-03,ORD-0036,2026-04-23,completed,1200.00,PROD-14,SKU-TR-002,Training,600.00,2,Casablanca-Settat
+CUST-013,Mehdi Berrada,mehdi.berrada@example.com,+212600000013,2025-04-24,ORD-0037,2026-05-05,completed,150.00,PROD-15,SKU-TR-003,Training,150.00,1,Rabat-Sale-Kenitra
+CUST-004,Karim Tazi,karim.tazi@example.com,+212600000004,2024-09-10,ORD-0038,2026-05-20,completed,900.00,PROD-10,SKU-SV-001,Services,450.00,2,Casablanca-Settat
+CUST-022,Manon Janssens,manon.janssens@example.com,+32470000022,2025-09-18,ORD-0039,2026-08-02,completed,1200.00,PROD-14,SKU-TR-002,Training,600.00,2,Bruxelles-Capitale
+CUST-021,Noah Peeters,noah.peeters@example.com,+32470000021,2024-12-17,ORD-0040,2026-09-17,completed,315.00,PROD-09,SKU-AC-003,Accessories,45.00,7,Bruxelles-Capitale
+CUST-018,Emma Roussel,emma.roussel@example.com,+33600000018,2025-07-19,ORD-0041,2026-10-03,completed,1200.00,PROD-14,SKU-TR-002,Training,600.00,2,Auvergne-Rhone-Alpes
+CUST-002,Yassine El Idrissi,yassine.elidrissi@example.com,+212600000002,2024-09-26,ORD-0042,2026-10-17,shipped,800.00,PROD-11,SKU-SV-002,Services,800.00,1,Rabat-Sale-Kenitra
+CUST-012,Imane Alaoui,imane.alaoui@example.com,+212600000012,2024-02-23,ORD-0043,2026-10-20,completed,129.00,PROD-02,SKU-SW-002,Software,129.00,1,Casablanca-Settat
+CUST-016,Salma Kettani,salma.kettani@example.com,+212600000016,2024-11-21,ORD-0044,2026-10-21,completed,600.00,PROD-14,SKU-TR-002,Training,600.00,1,Marrakech-Safi
+CUST-001,Amina Benali,amina.benali@example.com,+212600000001,2024-06-08,ORD-0045,2026-10-22,cancelled,395.00,PROD-03,SKU-SW-003,Software,79.00,5,Casablanca-Settat
+CUST-022,Manon Janssens,manon.janssens@example.com,+32470000022,2025-09-18,ORD-0046,2026-10-22,cancelled,450.00,PROD-09,SKU-AC-003,Accessories,45.00,10,Bruxelles-Capitale
+CUST-022,Manon Janssens,manon.janssens@example.com,+32470000022,2025-09-18,ORD-0047,2026-10-23,shipped,45.00,PROD-09,SKU-AC-003,Accessories,45.00,1,Bruxelles-Capitale
+CUST-024,Ines Haddad,ines.haddad@example.com,+212600000024,2024-09-29,ORD-0048,2026-10-27,shipped,600.00,PROD-15,SKU-TR-003,Training,150.00,4,Tanger-Tetouan-Al Hoceima
+CUST-010,Julie Martin,julie.martin@example.com,+33600000010,2024-06-06,ORD-0049,2026-10-31,shipped,236.00,PROD-04,SKU-SW-004,Software,59.00,4,Auvergne-Rhone-Alpes
+CUST-023,Rachid Ouazzani,rachid.ouazzani@example.com,+212600000023,2025-08-03,ORD-0050,2026-11-02,completed,158.00,PROD-03,SKU-SW-003,Software,79.00,2,Casablanca-Settat
+CUST-014,Chloe Girard,chloe.girard@example.com,+33600000014,2024-07-12,ORD-0051,2026-11-03,cancelled,198.00,PROD-12,SKU-SV-003,Services,99.00,2,Ile-de-France
+CUST-008,Nadia Chraibi,nadia.chraibi@example.com,+212600000008,2024-04-11,ORD-0052,2026-11-04,shipped,700.00,PROD-13,SKU-TR-001,Training,350.00,2,Tanger-Tetouan-Al Hoceima
+CUST-010,Julie Martin,julie.martin@example.com,+33600000010,2024-06-06,ORD-0053,2026-11-05,cancelled,158.00,PROD-03,SKU-SW-003,Software,79.00,2,Auvergne-Rhone-Alpes
+CUST-022,Manon Janssens,manon.janssens@example.com,+32470000022,2025-09-18,ORD-0054,2026-11-05,completed,595.00,PROD-08,SKU-AC-002,Accessories,119.00,5,Bruxelles-Capitale
+CUST-017,Anas Fassi,anas.fassi@example.com,+212600000017,2024-07-01,ORD-0055,2026-11-06,shipped,270.00,PROD-09,SKU-AC-003,Accessories,45.00,6,Fes-Meknes
+CUST-005,Lina Moreau,lina.moreau@example.com,+33600000005,2024-07-30,ORD-0056,2026-11-11,shipped,1050.00,PROD-13,SKU-TR-001,Training,350.00,3,Ile-de-France
+CUST-018,Emma Roussel,emma.roussel@example.com,+33600000018,2025-07-19,ORD-0057,2026-11-11,shipped,595.00,PROD-08,SKU-AC-002,Accessories,119.00,5,Auvergne-Rhone-Alpes
+CUST-005,Lina Moreau,lina.moreau@example.com,+33600000005,2024-07-30,ORD-0058,2026-11-15,shipped,79.00,PROD-03,SKU-SW-003,Software,79.00,1,Ile-de-France
+CUST-020,Lea Gagnon,lea.gagnon@example.com,+15145550120,2025-08-07,ORD-0059,2026-11-23,completed,158.00,PROD-03,SKU-SW-003,Software,79.00,2,Quebec
+CUST-008,Nadia Chraibi,nadia.chraibi@example.com,+212600000008,2024-04-11,ORD-0060,2026-11-29,pending,405.00,PROD-09,SKU-AC-003,Accessories,45.00,9,Tanger-Tetouan-Al Hoceima

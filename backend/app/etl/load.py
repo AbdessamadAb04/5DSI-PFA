@@ -90,12 +90,13 @@ def load_canonical(
     extraction: ExtractionResult,
     mapping: dict[str, str],
     prepared_root: str,
+    sheet_mappings: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, int]:
     frame = _read_prepared(extraction, prepared_root)
-    reverse = {target: source for source, target in mapping.items()}
+    present = set(frame.columns)
 
     def column(target: str) -> str | None:
-        return reverse.get(target)
+        return target if target in present else None
 
     customer_key = column("customer_external_id")
     order_key = column("order_external_id")
@@ -108,9 +109,9 @@ def load_canonical(
         customer_source = frame.select(
             pl.col(customer_key).alias("external_id"),
             *[
-                pl.col(column(target)).alias(target)
+                pl.col(target).alias(target)
                 for target in ("name", "email", "phone", "registration_date")
-                if column(target) and column(target) in frame.columns
+                if column(target)
             ],
         )
         customer_rows = _unique_rows(
@@ -138,13 +139,12 @@ def load_canonical(
             row["external_id"]: customer_id for row, customer_id in zip(customer_rows, customer_ids)
         }
 
-        order_columns = ["external_id", "customer_external_id", "order_date", "total_amount"]
         order_source = frame.select(
             pl.col(order_key).alias("external_id"),
             pl.col(customer_key).alias("customer_external_id"),
             pl.col(order_date).alias("order_date"),
-            *([pl.col(column("total_amount")).alias("total_amount")] if column("total_amount") else []),
-            *([pl.col(column("status")).alias("status")] if column("status") else []),
+            *([pl.col("total_amount").alias("total_amount")] if column("total_amount") else []),
+            *([pl.col("status").alias("status")] if column("status") else []),
         )
         order_rows = []
         for row in order_source.iter_rows(named=True):
@@ -180,9 +180,9 @@ def load_canonical(
             product_source = frame.select(
                 pl.col(product_key).alias("external_id"),
                 *[
-                    pl.col(column(target)).alias(target)
-                    for target in ("sku", "name", "category", "unit_price")
-                    if column(target) and column(target) in frame.columns
+                    pl.col(target).alias(target)
+                    for target in ("sku", "category", "unit_price")
+                    if column(target)
                 ],
             )
             product_rows = []
@@ -195,7 +195,7 @@ def load_canonical(
                         "workspace_id": workspace_id,
                         "external_id": external_id,
                         "sku": _text(row.get("sku")),
-                        "name": _text(row.get("name")),
+                        "name": None,
                         "category": _text(row.get("category")),
                         "unit_price": _decimal(row["unit_price"]) if row.get("unit_price") is not None else None,
                     }
@@ -265,6 +265,7 @@ def load_from_source(
     workspace_id: str,
     extraction: ExtractionResult,
     mapping: dict[str, str],
+    sheet_mappings: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, int]:
-    artifacts = prepare_dataset(extraction, mapping)
-    return load_canonical(db, workspace_id, extraction, mapping, artifacts["prepared"])
+    artifacts = prepare_dataset(extraction, mapping, sheet_mappings)
+    return load_canonical(db, workspace_id, extraction, mapping, artifacts["prepared"], sheet_mappings)

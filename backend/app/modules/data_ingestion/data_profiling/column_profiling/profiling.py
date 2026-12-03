@@ -6,13 +6,6 @@ from app.etl.extract import read_source
 from app.etl.transform import suggest_mapping as suggest_mapping_for_type
 
 
-CANONICAL_FIELDS = {
-    "customer": ["customer_id", "customer_external_id", "name", "email", "phone", "registration_date"],
-    "order": ["order_id", "order_external_id", "customer_external_id", "order_date", "total_amount", "status"],
-    "product": ["product_id", "product_external_id", "sku", "name", "category", "unit_price"],
-}
-
-
 def infer_type(series: pd.Series) -> str:
     if pd.api.types.is_datetime64_any_dtype(series):
         return "date"

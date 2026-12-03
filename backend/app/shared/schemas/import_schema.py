@@ -10,6 +10,7 @@ class ImportResponse(BaseModel):
 
 class MappingConfigRequest(BaseModel):
     mappings: dict[str, str]
+    sheet_mappings: dict[str, dict[str, str]] | None = None
 
 
 class QualityIssue(BaseModel):
