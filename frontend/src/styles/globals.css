@@ -1887,6 +1887,26 @@ body {
   color: #065f46;
 }
 
+.import-alert--warning {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #92400e;
+}
+
+.preparation-step {
+  margin: 0 0 1rem;
+}
+
+.preparation-step h3 {
+  margin: 0 0 0.75rem;
+  font-size: 0.9rem;
+  color: var(--ink);
+}
+
+.preparation-details {
+  margin-top: 0.75rem;
+}
+
 .import-empty {
   margin: 0;
   color: var(--muted);

@@ -198,6 +198,46 @@ describe("ImportWorkspace", () => {
     expect(screen.getByRole("meter", { name: "Completeness" }).getAttribute("aria-valuenow")).toBe("100");
   });
 
+  it("shows the data preparation reports from the execution", async () => {
+    vi.mocked(importService.getExecution).mockResolvedValue({
+      import_id: "import-1",
+      execution_id: "execution-1",
+      workspace_id: "workspace-1",
+      state: "COMPLETED",
+      current_stage: "completed",
+      import_status: "COMPLETED",
+      started_at: "2026-12-01T09:00:00Z",
+      finished_at: "2026-12-01T09:01:00Z",
+      error: null,
+      stages: {},
+      artifacts: {},
+      reports: {
+        cleaning: { sheets: {}, totals: { rows_in: 3, rows_out: 3, duplicates_removed: 0 } },
+        deduplication: {
+          sheets: {
+            Sheet1: {
+              flagged_groups: [{ email: "same@example.com", customer_external_ids: ["C1", "C2"] }]
+            }
+          },
+          totals: { rows_in: 3, kept: 2, removed: 1, unkeyed: 0, flagged: 2, conflicts: 0 }
+        }
+      }
+    });
+
+    renderWorkspace();
+
+    expect(await screen.findByRole("heading", { name: "Data preparation" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Deduplication" })).toBeTruthy();
+    expect(screen.getByText(/same@example\.com · customer IDs C1, C2/)).toBeTruthy();
+  });
+
+  it("shows a placeholder when the execution has no preparation reports", async () => {
+    renderWorkspace();
+
+    expect(await screen.findByRole("heading", { name: "Data preparation" })).toBeTruthy();
+    expect(screen.getByText("Preparation details appear here after the import runs.")).toBeTruthy();
+  });
+
   it.each([
     ["mapping fingerprint", "mapping-stale", 2],
     ["execution attempt", "mapping-current", 1]
