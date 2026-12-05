@@ -8,4 +8,4 @@ Nextlytics est une plateforme d’intelligence client qui transforme des donnée
 - `backend/`: application FastAPI modulaire;
 - `Documentation/`: architecture, conception, pipelines, ML, frontend et pilotage.
 
-La documentation structurée est accessible depuis [Documentation/README.md](Documentation/README.md).
+La documentation structurée est accessible depuis [Documentation/00_PROJECT_OVERVIEW.md](Documentation/00_PROJECT_OVERVIEW.md).

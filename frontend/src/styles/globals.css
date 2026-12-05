@@ -183,7 +183,7 @@ body {
   min-width: 7.25rem;
   padding: 0.72rem 1.65rem;
   border-radius: 0.6rem;
-  font-size: 0.95rem;
+  font-size: 1.15rem;
   font-weight: 600;
   line-height: 1;
   text-decoration: none;
@@ -1138,99 +1138,156 @@ body {
   background: linear-gradient(135deg, var(--accent), var(--secondary));
 }
 
-/* â”€â”€ Getting started â€” premium timeline â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-.gs-timeline {
-  list-style: none;
+/* ── Quick steps — premium three-step strip ───────────────────────── */
+
+.home-steps-section {
+  max-width: 1000px;
+  margin: 2rem auto 0;
+  padding: 0.9rem 1.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 1.15rem;
+  background: var(--ink);
+  box-shadow:
+    0 18px 40px rgba(48, 36, 72, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.home-steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  align-items: center;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
+  list-style: none;
 }
 
-.gs-step {
-  display: flex;
-  gap: 1.1rem;
-  align-items: flex-start;
-  cursor: default;
-}
-
-.gs-marker {
+.home-step {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  flex-shrink: 0;
+  gap: 0.7rem;
+  padding: 0.25rem 1.25rem;
+  text-align: center;
 }
 
-.gs-badge {
-  width: 2.1rem;
-  height: 2.1rem;
-  border-radius: 50%;
-  background: linear-gradient(135deg, var(--accent) 0%, var(--secondary) 100%);
-  color: white;
+.home-step-direction {
+  position: absolute;
+  top: 1.35rem;
+  left: 0;
   display: grid;
   place-items: center;
-  font-size: 0.65rem;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  box-shadow:
-    0 2px 10px rgba(var(--accent-rgb), 0.35),
-    0 0 0 3px rgba(var(--accent-rgb), 0.08);
-  flex-shrink: 0;
-  position: relative;
-  z-index: 1;
-  transition: box-shadow 200ms ease, transform 200ms ease;
+  width: 3.75rem;
+  height: 1.8rem;
+  color: var(--accent-light);
+  transform: translateX(-50%);
 }
 
-.gs-step:hover .gs-badge {
-  box-shadow:
-    0 4px 16px rgba(var(--accent-rgb), 0.45),
-    0 0 0 4px rgba(var(--accent-rgb), 0.12);
-  transform: scale(1.08);
+.home-step-direction svg {
+  width: 1.8rem;
+  height: 1.8rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-.gs-connector {
-  width: 1px;
-  flex: 1;
-  min-height: 1.25rem;
-  background: linear-gradient(to bottom, rgba(var(--accent-rgb), 0.25), rgba(var(--accent-rgb), 0.04));
-  margin: 0;
-}
-
-.gs-step--last .gs-connector {
-  display: none;
-}
-
-.gs-body {
-  padding-bottom: 1.5rem;
+.home-step-number {
   display: grid;
-  gap: 0.25rem;
-  padding-top: 0.1rem;
-  transition: transform 180ms ease;
-}
-
-.gs-step:hover .gs-body {
-  transform: translateX(3px);
-}
-
-.gs-body strong {
-  font-size: 0.925rem;
-  font-weight: 700;
+  place-items: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: var(--background);
   color: var(--ink);
-  letter-spacing: -0.015em;
+  font-size: 0.95rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.12);
+  transition: transform 180ms ease, background 180ms ease, border-color 180ms ease;
 }
 
-.gs-body p {
+.home-step:hover .home-step-number {
+  transform: translateY(-1px);
+  background: var(--background);
+}
+
+.home-step-heading {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  max-width: 100%;
+}
+
+.home-step-icon {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  color: var(--accent-light);
+}
+
+.home-step-icon svg {
+  width: 1.35rem;
+  height: 1.35rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.home-step-direction svg path:first-child {
+  stroke-width: 1.8;
+}
+
+.home-step h3 {
   margin: 0;
-  font-size: 0.845rem;
-  color: var(--muted);
-  line-height: 1.65;
+  font-size: 0.95rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  color: rgba(255, 255, 255, 0.94);
 }
 
-.gs-detail {
-  font-size: 0.775rem;
-  color: var(--muted);
-  font-style: italic;
-  line-height: 1.4;
+@media (max-width: 700px) {
+  .home-steps-section {
+    margin-top: 1.25rem;
+    padding: 0.45rem 1rem;
+  }
+
+  .home-steps {
+    grid-template-columns: 1fr;
+  }
+
+  .home-step {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 0.85rem;
+    padding: 0.85rem 0;
+    text-align: left;
+  }
+
+  .home-step-direction {
+    top: 0;
+    left: 1.25rem;
+    transform: translateY(-55%) rotate(90deg);
+  }
+
+  .home-step-number {
+    width: 2.2rem;
+    height: 2.2rem;
+    flex-shrink: 0;
+  }
+
+  .home-step-heading {
+    justify-content: flex-start;
+  }
 }
 
 /* â•â• FEATURES â€” DARK PREMIUM SECTION â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
@@ -1974,7 +2031,7 @@ body {
 
 .quality-grid dd {
   margin: 0.15rem 0 0.4rem;
-  font-size: 1.15rem;
+  font-size: 0.95rem;
   font-weight: 700;
   color: var(--ink);
 }
