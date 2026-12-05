@@ -116,7 +116,7 @@ This is a **report only**. Nothing is removed and no customer is merged, as the 
 
 ### 8.3 Rule settings per workspace
 
-- New column `workspaces.preparation_settings` (JSONB, default `{}`), added by migration `0005_workspace_preparation_settings`. The migration checks whether the column exists first, and its downgrade drops it.
+- New column `workspaces.preparation_settings` (JSONB, default `{}`), added by migration `0005_preparation_settings` (file `0005_workspace_preparation_settings.py`). The migration checks whether the column exists first, and its downgrade drops it.
 - `GET /api/v1/workspaces/{workspace_id}/preparation-settings`: any member. `PUT`: workspace admins only. Unknown fields, unknown statuses and out-of-range values are rejected with 422.
 - Settings: `status_synonyms` (extra synonyms, added on top of the built-in ones), `min_phone_digits` (3–15), `title_case_mixed_case_names`, `phone_country_code` (1–3 digits).
 - The pipeline reads the workspace settings on every run. An empty object gives exactly the previous behaviour.

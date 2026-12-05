@@ -2,7 +2,7 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
-revision = "0005_workspace_preparation_settings"
+revision = "0005_preparation_settings"
 down_revision = "0004_ingestion_regulation"
 branch_labels = None
 depends_on = None

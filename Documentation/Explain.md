@@ -52,7 +52,7 @@
    is also edited by the branch (append) → likely conflict; `Home.tsx` also dirty.
 2. `git fetch origin Bakhou-Omar` then merge / fast-forward into `Abdessamad`.
 3. Backend: `pip install -r backend/requirements.txt` (pulls pyarrow).
-4. `alembic upgrade head` (applies `0005_workspace_preparation_settings`).
+4. `alembic upgrade head` (applies `0005_preparation_settings`; file `0005_workspace_preparation_settings.py`).
 5. Run backend tests (needs PostgreSQL), then frontend `npm test` + `npm run build`.
 6. Smoke-test import of a file with leading-zero codes and the panel save flow.
 
