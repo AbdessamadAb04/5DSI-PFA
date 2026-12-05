@@ -101,3 +101,70 @@ def test_legacy_xls_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match=UNSUPPORTED_FORMAT_MESSAGE):
         create_import(object(), "workspace-1", Upload())
+
+
+PHONE_CSV = """customer_id,phone,total_amount,quantity
+C1,0612345678,120.5,2
+C2,0798765432,80.25,1
+C3,,45.75,3
+"""
+
+
+def _profile_types(import_id: str, path: Path, tmp_path: Path, monkeypatch) -> dict[str, str]:
+    from app.etl.transform import profile_extraction
+
+    monkeypatch.setattr("app.etl.extract.get_settings", lambda: type("Settings", (), {"storage_root": str(tmp_path)}))
+    extraction = extract_to_staging(import_id, path)
+    assert extraction.sheets[0].inferred_types == {
+        column.original_name: column.inferred_type
+        for column in profile_extraction(import_id, extraction).columns
+    }
+    return extraction.sheets[0].inferred_types
+
+
+def test_csv_phone_column_keeps_leading_zeros(tmp_path: Path, monkeypatch) -> None:
+    path = tmp_path / "phones.csv"
+    path.write_text(PHONE_CSV, encoding="utf-8")
+
+    frame = read_source(path)["Sheet1"]
+
+    assert frame["phone"].to_list() == ["0612345678", "0798765432", None]
+    # Only the zero-padded column changes type; every other column keeps its inferred type.
+    assert _profile_types("phones-csv", path, tmp_path, monkeypatch) == {
+        "customer_id": "string",
+        "phone": "string",
+        "total_amount": "number",
+        "quantity": "number",
+    }
+
+
+def test_csv_integer_columns_without_leading_zeros_stay_numeric(tmp_path: Path) -> None:
+    path = tmp_path / "numbers.csv"
+    path.write_text("order_id,quantity,zip\n10,0,75001\n20,5,1000\n", encoding="utf-8")
+
+    frame = read_source(path)["Sheet1"]
+
+    assert frame["order_id"].to_list() == [10, 20]
+    assert frame["quantity"].to_list() == [0, 5]
+    assert frame["zip"].to_list() == [75001, 1000]
+
+
+def test_xlsx_phone_text_cells_keep_leading_zeros(tmp_path: Path, monkeypatch) -> None:
+    path = tmp_path / "phones.xlsx"
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "Customers"
+    sheet.append(["customer_id", "phone", "total_amount", "quantity"])
+    sheet.append(["C1", "0612345678", 120.5, 2])
+    sheet.append(["C2", "0798765432", 80.25, 1])
+    workbook.save(path)
+
+    frame = read_source(path)["Customers"]
+
+    assert frame["phone"].to_list() == ["0612345678", "0798765432"]
+    assert _profile_types("phones-xlsx", path, tmp_path, monkeypatch) == {
+        "customer_id": "string",
+        "phone": "string",
+        "total_amount": "number",
+        "quantity": "number",
+    }

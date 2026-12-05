@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { environment } from "@/app/config/environment";
 import { ApiError } from "@/shared/services/api-client";
+import { DataPreparationPanel } from "@/modules/data-import/components/DataPreparationPanel";
 import { ImportStepper } from "@/modules/data-import/components/ImportStepper";
 import { MappingPanel } from "@/modules/data-import/components/MappingPanel";
 import { QualityPanel } from "@/modules/data-import/components/QualityPanel";
@@ -470,6 +471,8 @@ export function ImportWorkspace() {
               </div>
             ) : null}
           </section>
+
+          <DataPreparationPanel execution={execution} />
 
           <section className="import-panel" aria-labelledby="execution-heading">
             <header className="import-panel-header">

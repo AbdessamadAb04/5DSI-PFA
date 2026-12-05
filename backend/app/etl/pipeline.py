@@ -8,7 +8,14 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.etl.load import load_canonical
 from app.etl.schemas import ExtractionResult
-from app.etl.transform import compute_quality, prepare_dataset
+from app.etl.transform import prepare_dataset_with_report
+from app.modules.data_engineering.data_preparation.service import (
+    REPORT_KEYS as PREPARATION_REPORT_KEYS,
+)
+from app.modules.data_engineering.data_quality.service import (
+    compute as compute_quality,
+    compute_prepared as compute_prepared_quality,
+)
 from app.modules.data_ingestion.column_mapping.service import (
     mapping_fingerprint,
     validate_mapping,
@@ -18,7 +25,7 @@ from app.modules.data_ingestion.data_profiling.column_profiling.service import (
 )
 from app.modules.data_ingestion.import_validation.service import validate as validate_extraction
 from app.modules.data_ingestion.schema_detection.service import run as extract_to_staging
-from app.modules import ETLExecution, ImportBatch, MappingConfig, SourceFile
+from app.modules import ETLExecution, ImportBatch, MappingConfig, SourceFile, Workspace
 from app.shared.enums.import_status import ImportStatus
 
 PENDING = "PENDING"
@@ -63,7 +70,10 @@ ARTIFACT_SEMANTICS = {
     "raw": "original uploaded bytes",
     "staging": "parquet extraction used for profiling and validation",
     "validated": "content-equivalent staging copy; not a corrected dataset",
-    "prepared": "type-normalized and deduplicated load input",
+    "prepared": (
+        "cleaned, normalized and key-deduplicated load input; "
+        "see reports.cleaning, reports.normalization, reports.deduplication"
+    ),
 }
 
 RESUME_STAGE = {
@@ -200,6 +210,29 @@ def _set_report(execution: ETLExecution, key: str, value: Any) -> None:
     reports = dict(execution.reports or {})
     reports[key] = value
     execution.reports = reports
+
+
+def _prepare(
+    db: Session,
+    execution: ETLExecution,
+    extraction: ExtractionResult,
+    mapping: dict[str, str],
+    sheet_mappings: dict[str, dict[str, str]] | None,
+) -> dict[str, str]:
+    workspace = db.get(Workspace, execution.workspace_id)
+    artifacts, report = prepare_dataset_with_report(
+        extraction,
+        mapping,
+        sheet_mappings,
+        preparation_settings=(workspace.preparation_settings if workspace else None),
+    )
+    for key, path in artifacts.items():
+        _set_artifact(execution, key, path)
+    for key in PREPARATION_REPORT_KEYS:
+        _set_report(execution, key, report[key])
+    prepared_quality = compute_prepared_quality(extraction.import_id, extraction, artifacts["prepared"])
+    _set_report(execution, "quality_prepared", prepared_quality.model_dump())
+    return artifacts
 
 
 def _fail(db: Session, batch: ImportBatch, execution: ETLExecution, message: str) -> None:
@@ -506,6 +539,8 @@ def confirm_mapping_stage(
     reports = dict(execution.reports or {})
     reports.pop("validation", None)
     reports.pop("quality", None)
+    for key in (*PREPARATION_REPORT_KEYS, "quality_prepared"):
+        reports.pop(key, None)
     execution.reports = reports
     _set_report(execution, "mapping_confirmed", True)
     _set_report(execution, "mapping_confidence", "heuristic_suggestions_only")
@@ -631,11 +666,9 @@ def transform_stage(
     try:
         mapping = confirmed_mapping(db, batch) or {}
         sheet_mappings = confirmed_sheet_mappings(db, batch)
-        artifacts = prepare_dataset(
-            _get_extraction(db, batch, cache), mapping, sheet_mappings
+        artifacts = _prepare(
+            db, execution, _get_extraction(db, batch, cache), mapping, sheet_mappings
         )
-        for key, path in artifacts.items():
-            _set_artifact(execution, key, path)
         _finish_stage(execution, "transforming")
         db.commit()
         return artifacts
@@ -660,9 +693,7 @@ def load_stage(
     extraction = _get_extraction(db, batch, cache)
     previous = execution.current_stage
     if execution.state == VALIDATING:
-        artifacts = prepare_dataset(extraction, mapping, sheet_mappings)
-        for key, path in artifacts.items():
-            _set_artifact(execution, key, path)
+        _prepare(db, execution, extraction, mapping, sheet_mappings)
         _transition(db, batch, execution, TRANSFORMING, "transforming", finish_stage=previous)
         _finish_stage(execution, "transforming")
         db.commit()
@@ -671,10 +702,7 @@ def load_stage(
     try:
         prepared = (execution.artifacts or {}).get("prepared")
         if not prepared:
-            artifacts = prepare_dataset(extraction, mapping, sheet_mappings)
-            for key, path in artifacts.items():
-                _set_artifact(execution, key, path)
-            prepared = artifacts["prepared"]
+            prepared = _prepare(db, execution, extraction, mapping, sheet_mappings)["prepared"]
         counts = load_canonical(
             db, workspace_id, extraction, mapping, prepared, sheet_mappings
         )
