@@ -1,9 +1,18 @@
-from pathlib import Path
+from typing import Any
 
 import duckdb
-import polars as pl
 
 from app.core.config import get_settings
+from app.etl.canonical import (  # noqa: F401  (re-exported: existing callers import these from here)
+    ALLOWED_TARGETS,
+    CANONICAL_FIELDS,
+    DATE_FORMATS,
+    DATE_TARGETS,
+    NUMERIC_TARGETS,
+    REQUIRED_TARGETS,
+    business_key,
+    effective_mapping as _effective_mapping,
+)
 from app.etl.schemas import (
     ExtractionResult,
     ProfileColumn,
@@ -14,24 +23,17 @@ from app.etl.schemas import (
     ValidationIssue,
     ValidationResult,
 )
+from app.modules.data_engineering.data_normalization.service import config_from_settings
+from app.modules.data_engineering.data_preparation.service import prepare as _prepare
 
-CANONICAL_FIELDS = {
-    "customer": ["customer_id", "customer_external_id", "name", "email", "phone", "registration_date"],
-    "order": ["order_id", "order_external_id", "customer_external_id", "order_date", "total_amount", "status"],
-    "product": ["product_id", "product_external_id", "sku", "name", "category", "unit_price"],
-    "order_item": ["quantity"],
-}
-
-ALLOWED_TARGETS = {target for targets in CANONICAL_FIELDS.values() for target in targets}
-REQUIRED_TARGETS = {"customer_external_id", "order_external_id", "order_date"}
-DATE_TARGETS = {"order_date", "registration_date"}
-NUMERIC_TARGETS = {"total_amount", "quantity", "unit_price"}
 BLOCKER = "BLOCKER"
 WARNING = "WARNING"
 
 QUALITY_FORMULA = (
     "completeness = 100 * (1 - null_cells / total_cells); "
-    "uniqueness = min(100, 100 * sum(distinct_values_per_column) / total_cells); "
+    "uniqueness = 100 * (1 - duplicate_keys / keyed_rows), key = order_external_id "
+    "+ first mapped of (product_external_id, sku), rows with a null/blank key part excluded, "
+    "100 when order_external_id is not mapped; "
     "validity = 100 * (1 - invalid_mapped_cells / total_cells); "
     "consistency = 100 * (1 - duplicate_rows / rows); "
     "score = mean(completeness, uniqueness, validity, consistency)"
@@ -56,16 +58,6 @@ def _dataset_connection(extraction: ExtractionResult) -> duckdb.DuckDBPyConnecti
         f"CREATE VIEW dataset AS SELECT * FROM read_parquet([{path_list}], union_by_name = true)"
     )
     return connection
-
-
-def _effective_mapping(
-    sheet_name: str,
-    mapping: dict[str, str],
-    sheet_mappings: dict[str, dict[str, str]] | None,
-) -> dict[str, str]:
-    if sheet_mappings and sheet_name in sheet_mappings:
-        return sheet_mappings[sheet_name]
-    return mapping
 
 
 def _canonical_dataset_connection(
@@ -111,6 +103,18 @@ def _duplicate_rows(connection: duckdb.DuckDBPyConnection, columns: list[str]) -
         f"SELECT COALESCE(SUM(n - 1), 0) FROM "
         f"(SELECT count(*) AS n FROM dataset GROUP BY {grouping}) WHERE n > 1",
     )
+
+
+def _duplicate_keys(connection: duckdb.DuckDBPyConnection, key: list[str]) -> tuple[int, int]:
+    """Return (keyed_rows, duplicate_keys) for the business key, comparing trimmed text."""
+    if not key:
+        return 0, 0
+    values = [f"trim(CAST({_quote(column)} AS VARCHAR))" for column in key]
+    present = " AND ".join(f"{value} <> ''" for value in values)
+    keyed = f"SELECT {', '.join(f'{value} AS k{i}' for i, value in enumerate(values))} FROM dataset WHERE {present}"
+    keyed_rows = _scalar(connection, f"SELECT count(*) FROM ({keyed})")
+    distinct_keys = _scalar(connection, f"SELECT count(*) FROM (SELECT DISTINCT * FROM ({keyed}))")
+    return keyed_rows, keyed_rows - distinct_keys
 
 
 def _infer_type(sql_type: str) -> str:
@@ -296,7 +300,11 @@ def _validity_condition(target: str) -> str:
     quoted = _quote(target)
     text = f"CAST({quoted} AS VARCHAR)"
     if target in DATE_TARGETS:
-        return f"(trim({text}) = '' OR try_cast({text} AS DATE) IS NULL)"
+        formats = ", ".join(_literal(date_format) for date_format in DATE_FORMATS)
+        return (
+            f"(trim({text}) = '' OR (try_cast({text} AS DATE) IS NULL "
+            f"AND try_strptime(trim({text}), [{formats}]) IS NULL))"
+        )
     if target in NUMERIC_TARGETS:
         return f"(trim({text}) = '' OR try_cast({text} AS DECIMAL(18, 4)) IS NULL)"
     return f"trim({text}) = ''"
@@ -450,10 +458,8 @@ def compute_quality(
             _scalar(connection, f"SELECT count(*) - count({_quote(name)}) FROM dataset")
             for name, *_ in described
         )
-        distinct_cells = sum(
-            _scalar(connection, f"SELECT count(DISTINCT {_quote(name)}) FROM dataset")
-            for name, *_ in described
-        )
+        key = business_key(targets & described_names)
+        keyed_rows, duplicate_keys = _duplicate_keys(connection, key)
         invalid_cells = sum(
             _scalar(
                 connection,
@@ -465,7 +471,7 @@ def compute_quality(
         )
         duplicates = _duplicate_rows(connection, [name for name, *_ in described])
         completeness = round(100 * (1 - null_cells / max(total_cells, 1)), 2)
-        uniqueness = round(min(100, 100 * distinct_cells / max(total_cells, 1)), 2)
+        uniqueness = round(100 * (1 - duplicate_keys / max(keyed_rows, 1)), 2)
         validity = round(100 * (1 - invalid_cells / max(total_cells, 1)), 2)
         consistency = round(100 * (1 - duplicates / max(rows, 1)), 2)
         score = round((completeness + uniqueness + validity + consistency) / 4, 2)
@@ -473,7 +479,7 @@ def compute_quality(
         if completeness < 90:
             issues.append(QualityIssue(dimension="completeness", severity=WARNING, count=null_cells, description="Missing values detected", suggested_correction="Fill missing cells in the source file or map a different column"))
         if uniqueness < 95:
-            issues.append(QualityIssue(dimension="uniqueness", severity=WARNING, count=max(total_cells - distinct_cells, 0), description="Repeated values detected", suggested_correction="Review repeated values before persistence"))
+            issues.append(QualityIssue(dimension="uniqueness", severity=WARNING, count=duplicate_keys, description=f"Duplicate business keys detected ({' + '.join(key)})", suggested_correction="Review rows sharing the same key; load will upsert on it"))
         if validity < 90:
             issues.append(QualityIssue(dimension="validity", severity=WARNING, count=invalid_cells, description="Invalid values detected in mapped columns", suggested_correction="Correct invalid values before persistence"))
         if consistency < 95:
@@ -494,24 +500,25 @@ def compute_quality(
         connection.close()
 
 
-def _clean_frame(frame: pl.DataFrame, mapping: dict[str, str]) -> pl.DataFrame:
-    expressions = []
-    for column in frame.columns:
-        target = mapping.get(column)
-        dtype = frame.schema[column]
-        if target in DATE_TARGETS and dtype == pl.String:
-            expressions.append(
-                pl.col(column).str.strptime(pl.Date, format="%Y-%m-%d", strict=False).alias(column)
-            )
-        elif target in NUMERIC_TARGETS and dtype == pl.String:
-            expressions.append(pl.col(column).cast(pl.Float64, strict=False).alias(column))
-        elif dtype == pl.String:
-            expressions.append(
-                pl.col(column).cast(pl.Utf8).str.strip_chars().replace("", None).alias(column)
-            )
-        else:
-            expressions.append(pl.col(column))
-    return frame.with_columns(expressions).unique()
+def prepare_dataset_with_report(
+    extraction: ExtractionResult,
+    mapping: dict[str, str],
+    sheet_mappings: dict[str, dict[str, str]] | None = None,
+    *,
+    preparation_settings: dict[str, Any] | None = None,
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """Clean -> normalize -> deduplicate every sheet (see data_preparation.service.prepare).
+
+    ``preparation_settings`` are the workspace's stored normalization settings (None: defaults).
+    Returns (artifacts, report) where report = {"cleaning", "normalization", "deduplication"}.
+    """
+    return _prepare(
+        extraction,
+        mapping,
+        sheet_mappings,
+        storage_root=get_settings().storage_root,
+        config=config_from_settings(preparation_settings),
+    )
 
 
 def prepare_dataset(
@@ -519,18 +526,5 @@ def prepare_dataset(
     mapping: dict[str, str],
     sheet_mappings: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, str]:
-    root = Path(get_settings().storage_root)
-    validated_root = root / "validated" / extraction.import_id
-    prepared_root = root / "prepared" / extraction.import_id
-    validated_root.mkdir(parents=True, exist_ok=True)
-    prepared_root.mkdir(parents=True, exist_ok=True)
-    for sheet in extraction.sheets:
-        filename = Path(sheet.parquet_path).name
-        frame = pl.read_parquet(sheet.parquet_path)
-        frame.write_parquet(validated_root / filename)
-        effective = _effective_mapping(sheet.name, mapping, sheet_mappings)
-        cleaned = _clean_frame(frame, effective)
-        rename = {source: target for source, target in effective.items() if source in cleaned.columns}
-        prepared = cleaned.rename(rename) if rename else cleaned
-        prepared.write_parquet(prepared_root / filename)
-    return {"validated": str(validated_root), "prepared": str(prepared_root)}
+    artifacts, _ = prepare_dataset_with_report(extraction, mapping, sheet_mappings)
+    return artifacts

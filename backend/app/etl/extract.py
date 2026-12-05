@@ -10,6 +10,28 @@ from app.etl.schemas import ExtractionResult, SheetExtraction
 SUPPORTED_SUFFIXES = {".csv", ".xlsx"}
 CSV_SHEET_NAME = "Sheet1"
 UNSUPPORTED_FORMAT_MESSAGE = "Unsupported file format. Only .csv and .xlsx are supported; .xls is not supported"
+# A digit string written with a leading zero ("0612345678", "01234") is an identifier, not a
+# number: reading it as an integer would silently drop the zero.
+ZERO_PADDED_DIGITS = r"^0\d+$"
+
+
+def _read_csv(source: Path) -> pl.DataFrame:
+    """Read a CSV with type inference, but keep zero-padded digit columns as text.
+
+    Only integer-inferred columns are re-read as text, and only those containing at least one
+    zero-padded value are replaced, so every other column keeps its inferred type.
+    """
+    frame = pl.read_csv(source)
+    candidates = [index for index, dtype in enumerate(frame.dtypes) if dtype.is_integer()]
+    if not candidates:
+        return frame
+    text = pl.read_csv(source, columns=candidates, infer_schema=False)
+    padded = [
+        text.to_series(position).alias(frame.columns[index])
+        for position, index in enumerate(candidates)
+        if text.to_series(position).str.contains(ZERO_PADDED_DIGITS).any()
+    ]
+    return frame.with_columns(padded) if padded else frame
 
 
 def read_source(path: str | Path) -> dict[str, pl.DataFrame]:
@@ -18,7 +40,7 @@ def read_source(path: str | Path) -> dict[str, pl.DataFrame]:
     if suffix not in SUPPORTED_SUFFIXES:
         raise ValueError(UNSUPPORTED_FORMAT_MESSAGE)
     if suffix == ".csv":
-        return {CSV_SHEET_NAME: pl.read_csv(source)}
+        return {CSV_SHEET_NAME: _read_csv(source)}
     workbook = openpyxl.load_workbook(source, read_only=True)
     sheet_names = list(workbook.sheetnames)
     workbook.close()
