@@ -84,10 +84,13 @@ def validate_upload(
             raise UploadValidationError("File content is not a valid workbook") from exc
 
 
-def store_raw_upload(upload: UploadFile, import_id: str | None = None) -> tuple[Path, bytes, int]:
+def store_raw_upload(
+    upload: UploadFile,
+    workspace_id: str,
+) -> tuple[Path, bytes, int]:
     suffix = Path(upload.filename or "").suffix.lower()
     validate_filename(suffix)
-    root = Path(get_settings().storage_root) / "raw"
+    root = Path(get_settings().storage_root) / "raw" / workspace_id
     root.mkdir(parents=True, exist_ok=True)
     stored_path = root / f"{uuid4().hex}{suffix}"
     limit = max_upload_bytes()
@@ -110,13 +113,22 @@ def store_raw_upload(upload: UploadFile, import_id: str | None = None) -> tuple[
     return stored_path, head, size
 
 
-def build_staging_paths(import_id: str) -> Path:
-    return Path(get_settings().storage_root) / "staging" / import_id
+def build_staging_paths(import_id: str, workspace_id: str | None = None) -> Path:
+    root = Path(get_settings().storage_root) / "staging"
+    if workspace_id:
+        root /= workspace_id
+    return root / import_id
 
 
-def build_validated_paths(import_id: str) -> Path:
-    return Path(get_settings().storage_root) / "validated" / import_id
+def build_validated_paths(import_id: str, workspace_id: str | None = None) -> Path:
+    root = Path(get_settings().storage_root) / "validated"
+    if workspace_id:
+        root /= workspace_id
+    return root / import_id
 
 
-def build_prepared_paths(import_id: str) -> Path:
-    return Path(get_settings().storage_root) / "prepared" / import_id
+def build_prepared_paths(import_id: str, workspace_id: str | None = None) -> Path:
+    root = Path(get_settings().storage_root) / "prepared"
+    if workspace_id:
+        root /= workspace_id
+    return root / import_id

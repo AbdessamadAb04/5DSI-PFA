@@ -1,9 +1,15 @@
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
+import type { ReactNode } from "react";
 import { AppLayout } from "@/app/layouts/AppLayout";
+import { AuthPage } from "@/modules/auth/pages/AuthPage";
+import { ProfilePage } from "@/modules/auth/pages/ProfilePage";
 import { DashboardPage } from "@/modules/dashboard/pages/DashboardPage";
 import { Home } from "@/modules/dashboard/pages/Home";
+import { WorkspaceDashboardPage } from "@/modules/dashboard/pages/WorkspaceDashboardPage";
+import { WorkspacePage } from "@/modules/dashboard/pages/WorkspacePage";
 import { ImportWorkspace } from "@/modules/data-import/pages/ImportWorkspace";
 import { PlaceholderPage } from "@/shared/components/feedback/PlaceholderPage";
+import { SessionProvider, useSession } from "@/shared/session/SessionContext";
 
 const placeholderRoutes = [
   { path: "product/segmentation", title: "Customer segmentation" },
@@ -22,32 +28,90 @@ const placeholderRoutes = [
   { path: "developers", title: "Developers" },
   { path: "customers", title: "Customers" },
   { path: "pricing", title: "Pricing" },
-  { path: "imports", title: "Imports" },
-  { path: "analytics", title: "Analytics" },
-  { path: "settings", title: "Settings" },
-  { path: "login", title: "Sign in" },
-  { path: "register", title: "Get started" }
 ] as const;
+
+function RequireSession({ children }: { children: ReactNode }) {
+  const { status, token, error } = useSession();
+  const location = useLocation();
+
+  if (status === "loading") {
+    return <p className="state-message" role="status">Checking your sign-in…</p>;
+  }
+  if (status !== "ready" || !token) {
+    return <Navigate to="/login" replace state={{ from: location, message: error }} />;
+  }
+  return children;
+}
+
+function LegacyWorkspaceRedirect() {
+  const { workspaceId, section } = useParams<{ workspaceId: string; section?: string }>();
+  return workspaceId
+    ? <Navigate
+        to={`/dashboard/workspace/${encodeURIComponent(workspaceId)}/${section ?? "overview"}`}
+        replace
+      />
+    : <Navigate to="/dashboard" replace />;
+}
+
+function LegacyImportsRedirect() {
+  const { workspaceId } = useSession();
+  return workspaceId
+    ? <Navigate
+        to={`/dashboard/workspace/${encodeURIComponent(workspaceId)}/imports`}
+        replace
+      />
+    : <Navigate to="/dashboard" replace />;
+}
+
+function LegacyImportRedirect() {
+  const { importId } = useParams<{ importId: string }>();
+  const { workspaceId } = useSession();
+  return workspaceId && importId
+    ? <Navigate
+        to={`/dashboard/workspace/${encodeURIComponent(workspaceId)}/imports/${encodeURIComponent(importId)}`}
+        replace
+      />
+    : <Navigate to="/dashboard" replace />;
+}
 
 export function AppRouter() {
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route element={<AppLayout />}>
-          <Route index element={<Home />} />
-          <Route path="product/overview" element={<DashboardPage />} />
-          <Route path="product/data-import" element={<Navigate to="/imports" replace />} />
-          <Route path="imports/:importId" element={<ImportWorkspace />} />
-          {placeholderRoutes.map((route) => (
+    <SessionProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route
+            path="dashboard/workspace/:workspaceId/imports/:importId"
+            element={<RequireSession><ImportWorkspace /></RequireSession>}
+          />
+          <Route element={<AppLayout />}>
+            <Route index element={<Home />} />
+            <Route path="dashboard" element={<RequireSession><WorkspaceDashboardPage /></RequireSession>} />
+            <Route path="dashboard/workspace/:workspaceId/:section?" element={<RequireSession><WorkspacePage /></RequireSession>} />
+            <Route path="dashboard/workspaces/:workspaceId/:section?" element={<LegacyWorkspaceRedirect />} />
             <Route
-              key={route.path}
-              path={route.path}
-              element={<PlaceholderPage title={route.title} />}
+              path="workspace/:workspaceId/:section?"
+              element={<LegacyWorkspaceRedirect />}
             />
-          ))}
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Route>
-      </Routes>
-    </BrowserRouter>
+            <Route path="product/overview" element={<RequireSession><DashboardPage /></RequireSession>} />
+            <Route path="product/data-import" element={<LegacyImportsRedirect />} />
+            <Route path="imports" element={<LegacyImportsRedirect />} />
+            <Route path="imports/:importId" element={<LegacyImportRedirect />} />
+            <Route path="analytics" element={<RequireSession><PlaceholderPage title="Analytics" /></RequireSession>} />
+            <Route path="settings" element={<RequireSession><PlaceholderPage title="Settings" /></RequireSession>} />
+            <Route path="login" element={<AuthPage mode="login" />} />
+            <Route path="register" element={<AuthPage mode="register" />} />
+            <Route path="profile" element={<RequireSession><ProfilePage /></RequireSession>} />
+            {placeholderRoutes.map((route) => (
+              <Route
+                key={route.path}
+                path={route.path}
+                element={<PlaceholderPage title={route.title} />}
+              />
+            ))}
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Route>
+        </Routes>
+      </BrowserRouter>
+    </SessionProvider>
   );
 }

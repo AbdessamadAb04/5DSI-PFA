@@ -5,4 +5,7 @@ export type UploadState = "idle" | "uploading" | "success" | "error";
 
 export type DatasetUploadProps = {
   onUpload?: (files: File[]) => Promise<void>;
+  ready?: boolean;
+  unavailableReason?: string | null;
+  requiresSignIn?: boolean;
 };

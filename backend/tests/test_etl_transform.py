@@ -83,9 +83,10 @@ def test_validation_reports_concrete_blockers(staging) -> None:
 
     assert result.valid is False
     fields = {(issue.field, issue.severity) for issue in result.issues}
-    assert ("order_date", "BLOCKER") in fields
-    assert ("total_amount", "BLOCKER") in fields
-    assert ("customer_external_id", "BLOCKER") in fields
+    # Validation reports scoped target ids, not the legacy flat column names.
+    assert ("order.order_date", "BLOCKER") in fields
+    assert ("order.total_amount", "BLOCKER") in fields
+    assert ("customer.external_id", "BLOCKER") in fields
     assert all(issue.count > 0 and issue.suggested_correction for issue in result.issues)
 
 

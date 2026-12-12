@@ -155,12 +155,17 @@ def test_pipeline_lifecycle_and_endpoints(client: TestClient) -> None:
     assert result["import_status"] == "COMPLETED"
     assert {"validating", "quality", "transforming", "loading", "completed"} <= set(result["stages"])
     assert {"profile", "validation", "quality", "load"} <= set(result["reports"])
-    assert result["reports"]["load"] == {
+    assert {
+        key: result["reports"]["load"][key]
+        for key in ("customers", "orders", "order_items", "products")
+    } == {
         "customers": 1,
         "orders": 2,
         "order_items": 2,
         "products": 2,
     }
+    assert result["reports"]["load"]["mapping_fingerprint"]
+    assert result["reports"]["load"]["attempt"] == result["reports"]["attempt"]
 
     rerun = client.post(
         f"/api/v1/imports/{import_id}/run",
@@ -168,7 +173,16 @@ def test_pipeline_lifecycle_and_endpoints(client: TestClient) -> None:
         headers=headers,
     )
     assert rerun.json()["state"] == "COMPLETED"
-    assert rerun.json()["reports"]["load"] == result["reports"]["load"]
+    rerun_load = rerun.json()["reports"]["load"]
+    assert {
+        key: rerun_load[key]
+        for key in ("customers", "orders", "order_items", "products")
+    } == {
+        key: result["reports"]["load"][key]
+        for key in ("customers", "orders", "order_items", "products")
+    }
+    assert rerun_load["mapping_fingerprint"] == result["reports"]["load"]["mapping_fingerprint"]
+    assert rerun_load["attempt"] == rerun.json()["reports"]["attempt"]
 
 
 def test_execution_endpoints_enforce_workspace_isolation(client: TestClient) -> None:
@@ -202,8 +216,8 @@ def test_execution_endpoints_enforce_workspace_isolation(client: TestClient) -> 
 
 
 LOW_QUALITY_CSV = """customer_id,order_id,order_date,total_amount,sku,quantity,unit_price
-C1,O1,2024-01-05,,SKU1,2,50.25
-C1,,2024-02-06,80.25,SKU2,1,80.25
+C1,O1,2024-01-05,100.50,SKU1,2,50.25
+C1,O1,2024-01-05,100.50,SKU1,2,50.25
 """
 
 B_MAPPING = {
@@ -332,6 +346,12 @@ def test_validate_enables_clean(client: TestClient) -> None:
         headers=headers,
     )
     assert validated.status_code == 200
+    quality = client.post(
+        f"/api/v1/imports/{import_id}/quality",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    )
+    assert quality.status_code == 200, quality.text
     cleaned = client.post(
         f"/api/v1/imports/{import_id}/clean",
         params={"workspace_id": workspace_id},
@@ -490,6 +510,11 @@ def test_quality_issues_include_corrections(client: TestClient) -> None:
         headers=headers,
     ).status_code == 200
     _confirm(client, headers, workspace_id, import_id, {"mappings": MAPPING})
+    assert client.post(
+        f"/api/v1/imports/{import_id}/validate",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    ).status_code == 200
     response = client.post(
         f"/api/v1/imports/{import_id}/quality",
         params={"workspace_id": workspace_id},
@@ -539,6 +564,11 @@ def test_per_sheet_mapping_is_applied(client: TestClient) -> None:
     )
     assert client.post(
         f"/api/v1/imports/{import_id}/validate",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    ).status_code == 200
+    assert client.post(
+        f"/api/v1/imports/{import_id}/quality",
         params={"workspace_id": workspace_id},
         headers=headers,
     ).status_code == 200
@@ -631,7 +661,12 @@ def test_sequential_rerun_is_idempotent(client: TestClient) -> None:
     assert second_response.status_code == 200
     second = _execution(client, headers, workspace_id, import_id)
     assert second["state"] == "COMPLETED"
-    assert second["reports"]["load"] == first_counts
+    count_keys = ("customers", "orders", "order_items", "products")
+    assert {
+        key: second["reports"]["load"][key] for key in count_keys
+    } == {key: first_counts[key] for key in count_keys}
+    assert second["reports"]["load"]["mapping_fingerprint"] == first_counts["mapping_fingerprint"]
+    assert second["reports"]["load"]["attempt"] == second["reports"]["attempt"]
     assert second["reports"]["attempt"] == first["reports"]["attempt"] + 1
     assert second["reports"]["validation"]["attempt"] == second["reports"]["attempt"]
     with SessionLocal() as db:

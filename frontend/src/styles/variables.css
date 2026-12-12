@@ -25,6 +25,32 @@
   --accent-border: #d7cbf1;
   --accent-light: #cbbcf3;
 
+  /* Brand status palette: green, yellow, red */
+  --status-green: #16a36a;
+  --status-green-strong: color-mix(in srgb, var(--status-green) 72%, #053a26);
+  --status-green-soft: color-mix(in srgb, var(--status-green) 10%, #ffffff);
+  --status-green-tint: color-mix(in srgb, var(--status-green) 18%, #ffffff);
+  --status-green-border: color-mix(in srgb, var(--status-green) 36%, #ffffff);
+
+  --status-yellow: #e5a000;
+  --status-yellow-strong: color-mix(in srgb, var(--status-yellow) 58%, #3d2b00);
+  --status-yellow-soft: color-mix(in srgb, var(--status-yellow) 12%, #ffffff);
+  --status-yellow-tint: color-mix(in srgb, var(--status-yellow) 22%, #ffffff);
+  --status-yellow-border: color-mix(in srgb, var(--status-yellow) 42%, #ffffff);
+
+  --status-red: #dc4545;
+  --status-red-strong: color-mix(in srgb, var(--status-red) 72%, #3d0000);
+  --status-red-soft: color-mix(in srgb, var(--status-red) 10%, #ffffff);
+  --status-red-tint: color-mix(in srgb, var(--status-red) 18%, #ffffff);
+  --status-red-border: color-mix(in srgb, var(--status-red) 36%, #ffffff);
+
+  --success: var(--status-green-strong);
+  --success-soft: var(--status-green-soft);
+  --warning: var(--status-yellow-strong);
+  --warning-soft: var(--status-yellow-soft);
+  --danger: var(--status-red-strong);
+  --danger-soft: var(--status-red-soft);
+
   --secondary: var(--brand-secondary);
   --secondary-rgb: 27, 125, 120;
   --secondary-strong: color-mix(in srgb, var(--secondary) 76%, #0b2b29);

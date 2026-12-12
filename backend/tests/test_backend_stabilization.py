@@ -226,6 +226,13 @@ def test_validation_enables_clean(client: TestClient) -> None:
     assert validated.status_code == 200
     assert validated.json()["valid"] is True
 
+    quality = client.post(
+        f"/api/v1/imports/{import_id}/quality",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    )
+    assert quality.status_code == 200, quality.text
+
     cleaned = client.post(
         f"/api/v1/imports/{import_id}/clean",
         params={"workspace_id": workspace_id},

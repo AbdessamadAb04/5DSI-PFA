@@ -21,3 +21,10 @@ class UserResponse(BaseModel):
     id: str
     email: str
     name: str | None = None
+
+
+class ProfileUpdateRequest(BaseModel):
+    name: str | None = None
+    email: EmailStr | None = None
+    current_password: str | None = None
+    new_password: str | None = Field(default=None, min_length=8)

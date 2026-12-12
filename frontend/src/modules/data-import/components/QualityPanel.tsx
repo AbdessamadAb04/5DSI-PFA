@@ -1,4 +1,5 @@
 import type { QualityResult } from "@/modules/data-import/types/import";
+import { WorkflowSection, WorkflowStepBody } from "@/modules/data-import/components/WorkflowStepBody";
 
 type QualityPanelProps = {
   quality: QualityResult | null;
@@ -22,49 +23,53 @@ export function QualityPanel({ quality, busy, disabled, onCompute }: QualityPane
   const available = quality && !quality.not_available;
 
   return (
-    <section className="import-panel" aria-labelledby="quality-heading">
-      <header className="import-panel-header">
-        <div>
-          <h2 id="quality-heading">Quality</h2>
-          <p>See how complete, unique, valid and consistent your data is.</p>
-        </div>
-        <button
-          type="button"
-          className="button button--secondary"
-          onClick={onCompute}
-          disabled={disabled || busy}
-        >
-          {busy ? "Checking…" : available ? "Recheck quality" : "Check quality"}
-        </button>
-      </header>
-
-      {!available ? (
-        <p className="import-empty">Quality has not been checked yet.</p>
-      ) : (
-        <>
-          <div className="quality-score">
-            <span>Overall score</span>
-            <strong>{percent(quality.score)}</strong>
-          </div>
-          <dl className="quality-grid">
-            {DIMENSIONS.map(([key, label]) => (
-              <div key={key}>
-                <dt>{label}</dt>
-                <dd>{percent(quality[key])}</dd>
-                <div
-                  className="quality-bar"
-                  role="meter"
-                  aria-label={label}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round(quality[key])}
-                >
-                  <span style={{ width: percent(quality[key]) }} />
+    <WorkflowStepBody>
+      <WorkflowSection
+        title="Quality"
+        description="See how complete, unique, valid and consistent your data is."
+        action={
+          <button
+            type="button"
+            className="button button--secondary"
+            onClick={onCompute}
+            disabled={disabled || busy}
+          >
+            {busy ? "Checking…" : available ? "Recheck quality" : "Check quality"}
+          </button>
+        }
+      >
+        {!available ? (
+          <p className="import-empty">Quality has not been checked yet.</p>
+        ) : (
+          <>
+            <div className="quality-score">
+              <span>Overall score</span>
+              <strong>{percent(quality.score)}</strong>
+            </div>
+            <dl className="quality-grid">
+              {DIMENSIONS.map(([key, label]) => (
+                <div key={key}>
+                  <dt>{label}</dt>
+                  <dd>{percent(quality[key])}</dd>
+                  <div
+                    className="quality-bar"
+                    role="meter"
+                    aria-label={label}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(quality[key])}
+                  >
+                    <span style={{ width: percent(quality[key]) }} />
+                  </div>
                 </div>
-              </div>
-            ))}
-          </dl>
+              ))}
+            </dl>
+          </>
+        )}
+      </WorkflowSection>
 
+      {available ? (
+        <WorkflowSection title="Quality issues">
           {quality.issues.length > 0 ? (
             <ul className="issue-list">
               {quality.issues.map((issue, index) => (
@@ -82,8 +87,8 @@ export function QualityPanel({ quality, busy, disabled, onCompute }: QualityPane
           ) : (
             <p className="import-empty">No quality issues detected.</p>
           )}
-        </>
-      )}
-    </section>
+        </WorkflowSection>
+      ) : null}
+    </WorkflowStepBody>
   );
 }

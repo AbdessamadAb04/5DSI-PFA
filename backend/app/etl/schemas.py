@@ -13,6 +13,7 @@ class ExtractionResult(BaseModel):
     import_id: str
     raw_path: str
     sheets: list[SheetExtraction]
+    workspace_id: str | None = None
 
 
 class ProfileColumn(BaseModel):
@@ -42,6 +43,8 @@ class ProfileResult(BaseModel):
 
 
 class ValidationIssue(BaseModel):
+    code: str
+    category: str
     field: str
     severity: str
     count: int

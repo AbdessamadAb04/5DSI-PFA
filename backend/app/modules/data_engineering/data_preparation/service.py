@@ -14,7 +14,8 @@ from typing import Any
 import polars as pl
 
 from app.core.config import get_settings
-from app.etl.canonical import LINE_KEY_CANDIDATES, NUMERIC_TARGETS, ORDER_KEY, effective_mapping
+from app.etl.canonical import LINE_KEY_CANDIDATES, ORDER_KEY, effective_mapping
+from app.etl.canonical_schema import PREPARED_NUMERIC_COLUMNS
 from app.etl.schemas import ExtractionResult
 from app.modules.data_engineering.data_cleaning.service import (
     SheetCleaningReport,
@@ -46,7 +47,9 @@ def prepare_frame(
     config: NormalizationConfig = DEFAULT_CONFIG,
 ) -> tuple[pl.DataFrame, SheetCleaningReport, NormalizationReport, DeduplicationReport]:
     """Run the three steps on one sheet (source column names kept)."""
-    cleaned, cleaning = clean_sheet(frame, mapping, date_targets=(), numeric_targets=NUMERIC_TARGETS)
+    cleaned, cleaning = clean_sheet(
+        frame, mapping, date_targets=(), numeric_targets=PREPARED_NUMERIC_COLUMNS
+    )
     normalized, normalization = normalize_frame(cleaned, mapping, config)
     deduplicated, deduplication = deduplicate(normalized, mapping)
     return deduplicated, cleaning, normalization, deduplication
@@ -68,8 +71,9 @@ def prepare(
     sheets (reported only; nothing is removed or merged).
     """
     root = Path(storage_root if storage_root is not None else get_settings().storage_root)
-    validated_root = root / "validated" / extraction.import_id
-    prepared_root = root / "prepared" / extraction.import_id
+    workspace_path = [extraction.workspace_id] if extraction.workspace_id else []
+    validated_root = root.joinpath("validated", *workspace_path, extraction.import_id)
+    prepared_root = root.joinpath("prepared", *workspace_path, extraction.import_id)
     validated_root.mkdir(parents=True, exist_ok=True)
     prepared_root.mkdir(parents=True, exist_ok=True)
 

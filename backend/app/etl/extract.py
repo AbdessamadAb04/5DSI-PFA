@@ -58,10 +58,17 @@ def inferred_type(dtype: pl.DataType) -> str:
     return "string"
 
 
-def extract_to_staging(import_id: str, source_path: str | Path) -> ExtractionResult:
+def extract_to_staging(
+    import_id: str,
+    source_path: str | Path,
+    workspace_id: str | None = None,
+) -> ExtractionResult:
     source = Path(source_path)
     frames = read_source(source)
-    staging_root = Path(get_settings().storage_root) / "staging" / import_id
+    staging_root = Path(get_settings().storage_root) / "staging"
+    if workspace_id:
+        staging_root /= workspace_id
+    staging_root /= import_id
     staging_root.mkdir(parents=True, exist_ok=True)
     sheets: list[SheetExtraction] = []
     for index, (name, frame) in enumerate(frames.items(), start=1):
@@ -77,4 +84,9 @@ def extract_to_staging(import_id: str, source_path: str | Path) -> ExtractionRes
                 inferred_types={column: inferred_type(dtype) for column, dtype in frame.schema.items()},
             )
         )
-    return ExtractionResult(import_id=import_id, raw_path=str(source), sheets=sheets)
+    return ExtractionResult(
+        import_id=import_id,
+        workspace_id=workspace_id,
+        raw_path=str(source),
+        sheets=sheets,
+    )

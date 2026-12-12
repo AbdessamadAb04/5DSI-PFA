@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from app.core.database import get_db
 from app.core.dependencies import get_workspace, require_workspace_role
-from app.modules import Recommendation
+from app.modules import AnalysisRun, Recommendation
 
 router = APIRouter(prefix="/recommendations", tags=["recommendations"])
 
@@ -13,11 +13,25 @@ class RecommendationStatusUpdate(BaseModel):
 
 
 @router.get("")
-def list_recommendations(workspace_id: str, db: Session = Depends(get_db), workspace=Depends(get_workspace)):
-    items = db.query(Recommendation).filter(Recommendation.workspace_id == workspace.id).all()
+def list_recommendations(
+    workspace_id: str,
+    analysis_run_id: str | None = None,
+    db: Session = Depends(get_db),
+    workspace=Depends(get_workspace),
+):
+    query = db.query(Recommendation).filter(Recommendation.workspace_id == workspace.id)
+    if analysis_run_id:
+        if not db.query(AnalysisRun.id).filter(
+            AnalysisRun.id == analysis_run_id,
+            AnalysisRun.workspace_id == workspace.id,
+        ).first():
+            raise HTTPException(status_code=404, detail="Analysis run not found")
+        query = query.filter(Recommendation.analysis_run_id == analysis_run_id)
+    items = query.all()
     return [
         {
             "id": item.id,
+            "analysis_run_id": item.analysis_run_id,
             "customer_id": item.customer_id,
             "recommendation_type": item.recommendation_type,
             "priority": item.priority,

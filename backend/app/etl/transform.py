@@ -1,6 +1,12 @@
-from typing import Any
+"""Profiling, quality and preparation over staged sheets.
 
-import duckdb
+Mapping-dependent work goes through the compiled projection (``app.etl.canonical``):
+callers pass the stored mapping plus its ``schema_version`` and this module translates it
+into prepared columns before touching data. Version-0 (legacy) mappings keep their
+historical prepared columns, so existing imports behave exactly as before.
+"""
+
+from typing import Any
 
 from app.core.config import get_settings
 from app.etl.canonical import (  # noqa: F401  (re-exported: existing callers import these from here)
@@ -8,10 +14,30 @@ from app.etl.canonical import (  # noqa: F401  (re-exported: existing callers im
     CANONICAL_FIELDS,
     DATE_FORMATS,
     DATE_TARGETS,
+    LEGACY_TARGET_ALIASES,
     NUMERIC_TARGETS,
     REQUIRED_TARGETS,
     business_key,
+    compile_projection,
     effective_mapping as _effective_mapping,
+)
+from app.etl.canonical_schema import (
+    LEGACY_SCHEMA_VERSION,
+    PREPARED_REQUIRED_COLUMNS,
+)
+from app.etl.dataset import (
+    BLOCKER,
+    WARNING,
+    canonical_dataset_connection,
+    dataset_connection,
+    describe,
+    duplicate_keys as _duplicate_keys,
+    duplicate_rows as _duplicate_rows,
+    infer_type as _infer_type,
+    quote as _quote,
+    row_count,
+    scalar as _scalar,
+    validity_condition as _validity_condition,
 )
 from app.etl.schemas import (
     ExtractionResult,
@@ -20,14 +46,20 @@ from app.etl.schemas import (
     QualityIssue,
     QualityResult,
     StructureDetection,
-    ValidationIssue,
     ValidationResult,
 )
 from app.modules.data_engineering.data_normalization.service import config_from_settings
 from app.modules.data_engineering.data_preparation.service import prepare as _prepare
-
-BLOCKER = "BLOCKER"
-WARNING = "WARNING"
+from app.modules.data_ingestion.column_mapping.service import (
+    allowed_targets,
+    suggest_mapping as _suggest_mapping,
+    suggest_mapping_with_confidence as _suggest_mapping_with_confidence,
+    validate_mapping,
+    validate_mappings as _validate_mappings,
+)
+from app.modules.data_ingestion.import_validation.service import (
+    validate as validate_extraction,
+)
 
 QUALITY_FORMULA = (
     "completeness = 100 * (1 - null_cells / total_cells); "
@@ -40,182 +72,17 @@ QUALITY_FORMULA = (
 )
 
 
-def _quote(identifier: str) -> str:
-    return '"' + identifier.replace('"', '""') + '"'
-
-
-def _literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
-
-
-def _dataset_connection(extraction: ExtractionResult) -> duckdb.DuckDBPyConnection:
-    paths = [sheet.parquet_path for sheet in extraction.sheets]
-    if not paths:
-        raise ValueError("Extraction produced no sheets")
-    connection = duckdb.connect()
-    path_list = ", ".join(_literal(path) for path in paths)
-    connection.execute(
-        f"CREATE VIEW dataset AS SELECT * FROM read_parquet([{path_list}], union_by_name = true)"
-    )
-    return connection
-
-
-def _canonical_dataset_connection(
-    extraction: ExtractionResult,
-    mapping: dict[str, str],
-    sheet_mappings: dict[str, dict[str, str]] | None = None,
-) -> duckdb.DuckDBPyConnection:
-    connection = duckdb.connect()
-    parts: list[str] = []
-    for sheet in extraction.sheets:
-        effective = _effective_mapping(sheet.name, mapping, sheet_mappings)
-        available = set(sheet.columns)
-        select_items = [
-            f"{_quote(source)} AS {_quote(target)}"
-            if source in available
-            else f"NULL AS {_quote(target)}"
-            for source, target in effective.items()
-        ]
-        projection = ", ".join(select_items) if select_items else "*"
-        parts.append(
-            f"SELECT {projection} FROM read_parquet({_literal(sheet.parquet_path)})"
-        )
-    if not parts:
-        raise ValueError("Extraction produced no sheets")
-    if len(parts) == 1:
-        connection.execute(f"CREATE VIEW dataset AS {parts[0]}")
-    else:
-        connection.execute("CREATE VIEW dataset AS " + " UNION ALL BY NAME ".join(parts))
-    return connection
-
-
-def _scalar(connection: duckdb.DuckDBPyConnection, sql: str) -> int:
-    value = connection.execute(sql).fetchone()[0]
-    return int(value or 0)
-
-
-def _duplicate_rows(connection: duckdb.DuckDBPyConnection, columns: list[str]) -> int:
-    if not columns:
-        return 0
-    grouping = ", ".join(_quote(column) for column in columns)
-    return _scalar(
-        connection,
-        f"SELECT COALESCE(SUM(n - 1), 0) FROM "
-        f"(SELECT count(*) AS n FROM dataset GROUP BY {grouping}) WHERE n > 1",
-    )
-
-
-def _duplicate_keys(connection: duckdb.DuckDBPyConnection, key: list[str]) -> tuple[int, int]:
-    """Return (keyed_rows, duplicate_keys) for the business key, comparing trimmed text."""
-    if not key:
-        return 0, 0
-    values = [f"trim(CAST({_quote(column)} AS VARCHAR))" for column in key]
-    present = " AND ".join(f"{value} <> ''" for value in values)
-    keyed = f"SELECT {', '.join(f'{value} AS k{i}' for i, value in enumerate(values))} FROM dataset WHERE {present}"
-    keyed_rows = _scalar(connection, f"SELECT count(*) FROM ({keyed})")
-    distinct_keys = _scalar(connection, f"SELECT count(*) FROM (SELECT DISTINCT * FROM ({keyed}))")
-    return keyed_rows, keyed_rows - distinct_keys
-
-
-def _infer_type(sql_type: str) -> str:
-    upper = sql_type.upper()
-    if any(token in upper for token in ("DATE", "TIMESTAMP")):
-        return "date"
-    if any(token in upper for token in ("INT", "DECIMAL", "DOUBLE", "FLOAT", "REAL", "NUMERIC", "HUGEINT")):
-        return "number"
-    return "string"
-
-
-LEGACY_TARGET_ALIASES = {
-    "customer_id": "customer_external_id",
-    "order_id": "order_external_id",
-    "product_id": "product_external_id",
-}
-
-ALIAS_RULES = [
-    (("customer", "client"), "customer_external_id"),
-    (("email", "mail"), "email"),
-    (("phone", "tel"), "phone"),
-    (("registration", "signup", "join"), "registration_date"),
-    (("order", "invoice"), "order_external_id"),
-    (("date", "time"), "order_date"),
-    (("amount", "revenue", "total", "sales"), "total_amount"),
-    (("sku", "product code"), "sku"),
-    (("product", "item"), "product_external_id"),
-    (("quantity", "qty"), "quantity"),
-    (("category", "segment"), "category"),
-    (("price", "unit cost"), "unit_price"),
-    (("name", "customer name"), "name"),
-]
-
-EXACT_MATCH_SCORE = 0.95
-ALIAS_MATCH_SCORE = 0.75
-NUMERIC_FALLBACK_SCORE = 0.35
-COMPATIBILITY_BONUS = 0.05
-TYPE_COMPATIBLE_TARGETS = {
-    "number": NUMERIC_TARGETS,
-    "date": DATE_TARGETS,
-}
-
-
-def _normalize_name(column_name: str) -> str:
-    return column_name.lower().replace("_", " ").replace("-", " ").strip()
-
-
-def _looks_like_date(value: str) -> bool:
-    stripped = value.strip()
-    return len(stripped) >= 8 and stripped[:4].isdigit() and ("-" in stripped or "/" in stripped)
-
-
-def _looks_like_email(value: str) -> bool:
-    stripped = value.strip()
-    return "@" in stripped and "." in stripped.rsplit("@", 1)[-1]
-
-
 def suggest_mapping_with_confidence(
     column_name: str,
     inferred_type: str,
     sample_values: list[str] | None = None,
 ) -> dict[str, float]:
-    normalized = _normalize_name(column_name)
-    exact = normalized.replace(" ", "_")
-    scores: dict[str, float] = {}
-    legacy = LEGACY_TARGET_ALIASES.get(exact)
-    if legacy:
-        scores[legacy] = 1.0
-    if exact in ALLOWED_TARGETS:
-        scores[exact] = max(scores.get(exact, 0.0), EXACT_MATCH_SCORE)
-    for aliases, target in ALIAS_RULES:
-        if any(alias in normalized for alias in aliases):
-            scores[target] = max(scores.get(target, 0.0), ALIAS_MATCH_SCORE)
-    if not scores and inferred_type == "number":
-        scores["total_amount"] = NUMERIC_FALLBACK_SCORE
-
-    compatible = TYPE_COMPATIBLE_TARGETS.get(inferred_type, set())
-    for target in list(scores):
-        if target in compatible:
-            scores[target] += COMPATIBILITY_BONUS
-
-    samples = [value for value in (sample_values or []) if value]
-    if samples:
-        if "email" in scores and any(_looks_like_email(value) for value in samples):
-            scores["email"] += COMPATIBILITY_BONUS
-        if any(target in DATE_TARGETS for target in scores) and any(
-            _looks_like_date(value) for value in samples
-        ):
-            for target in scores:
-                if target in DATE_TARGETS:
-                    scores[target] += COMPATIBILITY_BONUS
-
-    return {target: round(min(score, 1.0), 2) for target, score in scores.items()}
-
-
-def _ranked_targets(confidences: dict[str, float]) -> list[str]:
-    return [target for target, _ in sorted(confidences.items(), key=lambda item: (-item[1], item[0]))]
+    """Compatibility wrapper: legacy flat (version-0) confidences for the profile response."""
+    return _suggest_mapping_with_confidence(column_name, inferred_type, sample_values)
 
 
 def suggest_mapping(column_name: str, inferred_type: str) -> list[str]:
-    return _ranked_targets(suggest_mapping_with_confidence(column_name, inferred_type))
+    return _suggest_mapping(column_name, inferred_type)
 
 
 def detect_dataset_structure(columns: list[str], duplicate_rows: int) -> StructureDetection:
@@ -250,12 +117,11 @@ def detect_dataset_structure(columns: list[str], duplicate_rows: int) -> Structu
 
 
 def profile_extraction(import_id: str, extraction: ExtractionResult) -> ProfileResult:
-    connection = _dataset_connection(extraction)
+    connection = dataset_connection(extraction)
     try:
-        rows = _scalar(connection, "SELECT count(*) FROM dataset")
-        described = connection.execute("DESCRIBE SELECT * FROM dataset").fetchall()
+        rows = row_count(connection)
         columns: list[ProfileColumn] = []
-        for name, sql_type, *_ in described:
+        for name, sql_type in describe(connection):
             quoted = _quote(name)
             inferred = _infer_type(sql_type)
             samples = [
@@ -264,8 +130,8 @@ def profile_extraction(import_id: str, extraction: ExtractionResult) -> ProfileR
                     f"SELECT {quoted} FROM dataset WHERE {quoted} IS NOT NULL LIMIT 5"
                 ).fetchall()
             ]
-            confidences = suggest_mapping_with_confidence(name, inferred, samples)
-            suggestions = _ranked_targets(confidences)
+            confidences = _suggest_mapping_with_confidence(name, inferred, samples)
+            suggestions = _suggest_mapping(name, inferred)
             columns.append(
                 ProfileColumn(
                     original_name=name,
@@ -296,167 +162,35 @@ def profile_extraction(import_id: str, extraction: ExtractionResult) -> ProfileR
         connection.close()
 
 
-def _validity_condition(target: str) -> str:
-    quoted = _quote(target)
-    text = f"CAST({quoted} AS VARCHAR)"
-    if target in DATE_TARGETS:
-        formats = ", ".join(_literal(date_format) for date_format in DATE_FORMATS)
-        return (
-            f"(trim({text}) = '' OR (try_cast({text} AS DATE) IS NULL "
-            f"AND try_strptime(trim({text}), [{formats}]) IS NULL))"
-        )
-    if target in NUMERIC_TARGETS:
-        return f"(trim({text}) = '' OR try_cast({text} AS DECIMAL(18, 4)) IS NULL)"
-    return f"trim({text}) = ''"
-
-
-def validate_mapping(mapping: dict[str, str], available_columns: set[str]) -> None:
-    for source, target in mapping.items():
-        if source not in available_columns:
-            raise ValueError(f"Invalid mapping: source column '{source}' does not exist")
-        if target not in ALLOWED_TARGETS:
-            raise ValueError(f"Invalid mapping: unknown canonical field '{target}'")
-
-
-def _mapped_targets(
-    mapping: dict[str, str],
-    sheet_mappings: dict[str, dict[str, str]] | None,
-) -> set[str]:
-    targets = set(mapping.values())
-    for sheet_mapping in (sheet_mappings or {}).values():
-        targets.update(sheet_mapping.values())
-    return targets
-
-
-def _validate_mappings(
-    extraction: ExtractionResult,
-    mapping: dict[str, str],
-    sheet_mappings: dict[str, dict[str, str]] | None,
-) -> None:
-    if sheet_mappings:
-        for sheet_name, sheet_mapping in sheet_mappings.items():
-            matches = [sheet for sheet in extraction.sheets if sheet.name == sheet_name]
-            if not matches:
-                raise ValueError(f"Invalid mapping: sheet '{sheet_name}' does not exist")
-            validate_mapping(sheet_mapping, set(matches[0].columns))
-        for sheet in extraction.sheets:
-            if sheet.name not in sheet_mappings:
-                validate_mapping(mapping, set(sheet.columns))
-    else:
-        available_columns = {column for sheet in extraction.sheets for column in sheet.columns}
-        validate_mapping(mapping, available_columns)
-
-
-def validate_extraction(
-    extraction: ExtractionResult,
-    mapping: dict[str, str],
-    sheet_mappings: dict[str, dict[str, str]] | None = None,
-) -> ValidationResult:
-    _validate_mappings(extraction, mapping, sheet_mappings)
-    targets = _mapped_targets(mapping, sheet_mappings)
-    issues: list[ValidationIssue] = []
-    connection = _canonical_dataset_connection(extraction, mapping, sheet_mappings)
-    try:
-        for target in sorted(REQUIRED_TARGETS):
-            if target not in targets:
-                issues.append(
-                    ValidationIssue(
-                        field=target,
-                        severity=BLOCKER,
-                        count=1,
-                        description=f"Required canonical field '{target}' is not mapped",
-                        suggested_correction=f"Map a source column to {target}",
-                    )
-                )
-
-        for target in sorted(targets):
-            quoted = _quote(target)
-            empty = _scalar(
-                connection,
-                f"SELECT count(*) FROM dataset WHERE {quoted} IS NULL OR trim(CAST({quoted} AS VARCHAR)) = ''",
-            )
-            if empty:
-                issues.append(
-                    ValidationIssue(
-                        field=target,
-                        severity=BLOCKER if target in REQUIRED_TARGETS else WARNING,
-                        count=empty,
-                        description=f"{empty} value(s) missing for '{target}'",
-                        suggested_correction=f"Fill or clean missing values for '{target}'",
-                    )
-                )
-            invalid = _scalar(
-                connection,
-                f"SELECT count(*) FROM dataset WHERE {quoted} IS NOT NULL AND {_validity_condition(target)}",
-            )
-            if invalid:
-                severity = BLOCKER if target in REQUIRED_TARGETS or target == "total_amount" else WARNING
-                issues.append(
-                    ValidationIssue(
-                        field=target,
-                        severity=severity,
-                        count=invalid,
-                        description=f"{invalid} value(s) cannot be converted to the expected type for '{target}'",
-                        suggested_correction=f"Correct values for '{target}' before loading",
-                    )
-                )
-
-        if "customer_external_id" in targets and "order_external_id" in targets:
-            customer = _quote("customer_external_id")
-            order = _quote("order_external_id")
-            orphaned = _scalar(
-                connection,
-                f"SELECT count(*) FROM dataset WHERE {order} IS NOT NULL "
-                f"AND ({customer} IS NULL OR trim(CAST({customer} AS VARCHAR)) = '')",
-            )
-            if orphaned:
-                issues.append(
-                    ValidationIssue(
-                        field="customer_external_id",
-                        severity=BLOCKER,
-                        count=orphaned,
-                        description=f"{orphaned} order row(s) have no customer identifier",
-                        suggested_correction="Map or fill customer_external_id for these rows",
-                    )
-                )
-            duplicate_orders = _scalar(
-                connection,
-                f"SELECT count(*) - count(DISTINCT {order}) FROM dataset WHERE {order} IS NOT NULL",
-            )
-            if duplicate_orders:
-                issues.append(
-                    ValidationIssue(
-                        field="order_external_id",
-                        severity=WARNING,
-                        count=duplicate_orders,
-                        description=f"{duplicate_orders} duplicate order identifier(s) detected",
-                        suggested_correction="Review source rows; load will upsert on order_external_id",
-                    )
-                )
-        return ValidationResult(
-            valid=all(issue.severity != BLOCKER for issue in issues), issues=issues
-        )
-    finally:
-        connection.close()
-
-
 def compute_quality(
     import_id: str,
     extraction: ExtractionResult,
     mapping: dict[str, str],
     sheet_mappings: dict[str, dict[str, str]] | None = None,
+    schema_version: int = LEGACY_SCHEMA_VERSION,
 ) -> QualityResult:
-    _validate_mappings(extraction, mapping, sheet_mappings)
-    targets = _mapped_targets(mapping, sheet_mappings)
-    connection = _canonical_dataset_connection(extraction, mapping, sheet_mappings)
+    _validate_mappings(extraction, mapping, sheet_mappings, allowed_targets(schema_version))
+    return compute_quality_for_projection(
+        import_id, extraction, compile_projection(mapping, sheet_mappings, schema_version)
+    )
+
+
+def compute_quality_for_projection(
+    import_id: str,
+    extraction: ExtractionResult,
+    projection,
+) -> QualityResult:
+    """Quality scores for an already-compiled projection (incl. prepared datasets)."""
+    targets = projection.prepared_targets
+    connection = canonical_dataset_connection(extraction, projection)
     try:
         rows = _scalar(connection, "SELECT count(*) FROM dataset")
-        described = connection.execute("DESCRIBE SELECT * FROM dataset").fetchall()
-        described_names = {name for name, *_ in described}
-        total_cells = rows * len(described)
+        columns = describe(connection)
+        described_names = {name for name, *_ in columns}
+        total_cells = rows * len(described_names)
         null_cells = sum(
             _scalar(connection, f"SELECT count(*) - count({_quote(name)}) FROM dataset")
-            for name, *_ in described
+            for name in described_names
         )
         key = business_key(targets & described_names)
         keyed_rows, duplicate_keys = _duplicate_keys(connection, key)
@@ -469,7 +203,7 @@ def compute_quality(
             for target in sorted(targets)
             if target in described_names
         )
-        duplicates = _duplicate_rows(connection, [name for name, *_ in described])
+        duplicates = _duplicate_rows(connection, [name for name, *_ in columns])
         completeness = round(100 * (1 - null_cells / max(total_cells, 1)), 2)
         uniqueness = round(100 * (1 - duplicate_keys / max(keyed_rows, 1)), 2)
         validity = round(100 * (1 - invalid_cells / max(total_cells, 1)), 2)
@@ -484,9 +218,9 @@ def compute_quality(
             issues.append(QualityIssue(dimension="validity", severity=WARNING, count=invalid_cells, description="Invalid values detected in mapped columns", suggested_correction="Correct invalid values before persistence"))
         if consistency < 95:
             issues.append(QualityIssue(dimension="consistency", severity=WARNING, count=duplicates, description="Duplicate rows detected", suggested_correction="Review duplicate rows; load will deduplicate by canonical key"))
-        for target in sorted(REQUIRED_TARGETS):
-            if target not in targets:
-                issues.append(QualityIssue(dimension="validity", severity=BLOCKER, count=1, description=f"Required field '{target}' is not mapped", suggested_correction=f"Map a source column to {target}"))
+        for column in sorted(PREPARED_REQUIRED_COLUMNS):
+            if column not in targets:
+                issues.append(QualityIssue(dimension="validity", severity=BLOCKER, count=1, description=f"Required field '{column}' is not mapped", suggested_correction=f"Map a source column to {column}"))
         return QualityResult(
             import_id=import_id,
             score=score,
@@ -506,16 +240,18 @@ def prepare_dataset_with_report(
     sheet_mappings: dict[str, dict[str, str]] | None = None,
     *,
     preparation_settings: dict[str, Any] | None = None,
+    schema_version: int = LEGACY_SCHEMA_VERSION,
 ) -> tuple[dict[str, str], dict[str, Any]]:
     """Clean -> normalize -> deduplicate every sheet (see data_preparation.service.prepare).
 
     ``preparation_settings`` are the workspace's stored normalization settings (None: defaults).
     Returns (artifacts, report) where report = {"cleaning", "normalization", "deduplication"}.
     """
+    projection = compile_projection(mapping, sheet_mappings, schema_version)
     return _prepare(
         extraction,
-        mapping,
-        sheet_mappings,
+        projection.prepared,
+        projection.sheet_prepared or None,
         storage_root=get_settings().storage_root,
         config=config_from_settings(preparation_settings),
     )
@@ -525,6 +261,9 @@ def prepare_dataset(
     extraction: ExtractionResult,
     mapping: dict[str, str],
     sheet_mappings: dict[str, dict[str, str]] | None = None,
+    schema_version: int = LEGACY_SCHEMA_VERSION,
 ) -> dict[str, str]:
-    artifacts, _ = prepare_dataset_with_report(extraction, mapping, sheet_mappings)
+    artifacts, _ = prepare_dataset_with_report(
+        extraction, mapping, sheet_mappings, schema_version=schema_version
+    )
     return artifacts

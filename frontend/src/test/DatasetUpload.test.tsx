@@ -25,6 +25,24 @@ describe("DatasetUpload", () => {
     expect(screen.getByRole("alert").textContent).toContain("Choose a CSV or XLSX file.");
   });
 
+  it("disables submit and shows a reason while the workspace is not ready", () => {
+    render(
+      <DatasetUpload
+        onUpload={vi.fn()}
+        ready={false}
+        unavailableReason="Preparing your workspace…"
+      />
+    );
+    const input = screen.getByLabelText("Dataset file");
+    const file = new File(["customer_id,name"], "customers.csv", { type: "text/csv" });
+
+    fireEvent.change(input, { target: { files: [file] } });
+
+    const submit = screen.getByRole("button", { name: "Upload And Next" }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    expect(screen.getByText("Preparing your workspace…")).toBeTruthy();
+  });
+
   it("lists multiple dropped files as cards in the file rail", () => {
     render(<DatasetUpload onUpload={vi.fn()} />);
     const input = screen.getByLabelText("Dataset file");

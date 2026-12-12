@@ -11,7 +11,7 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.dependencies import get_workspace, require_workspace_role
 from app.modules import (
-    AnalysisRun, Customer, ImportBatch, Order, CustomerFeatureSnapshot,
+    AnalysisRun, Customer, ImportBatch, ImportWorkflowState, Order, CustomerFeatureSnapshot,
     CustomerSegment, CustomerPrediction, Recommendation,
 )
 from app.shared.schemas.analytics import AnalysisCreate, AnalysisResponse
@@ -24,6 +24,10 @@ from app.modules.customer_intelligence.services.analytics_service import (
     run_churn,
 )
 from app.modules.business_intelligence.recommendations.recommendations.service import generate_recommendations
+from app.modules.data_ingestion.data_import.workflow_state_service import (
+    ensure_workflow_state,
+    workflow_summary,
+)
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -66,7 +70,55 @@ def create_analysis(
     db: Session = Depends(get_db),
     workspace=Depends(require_workspace_role("ADMIN")),
 ):
-    reference = datetime.fromisoformat(payload.reference_date) if payload.reference_date else datetime.now()
+    try:
+        reference = (
+            datetime.fromisoformat(payload.reference_date)
+            if payload.reference_date
+            else datetime.now()
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="reference_date must be an ISO 8601 date or datetime.",
+        ) from exc
+    workflow_state = None
+    source_import_ids = [
+        item.id
+        for item in db.query(ImportBatch.id).filter(
+            ImportBatch.workspace_id == workspace.id,
+            ImportBatch.status == "COMPLETED",
+        ).all()
+    ]
+    if payload.import_id:
+        batch = db.query(ImportBatch).filter(
+            ImportBatch.id == payload.import_id,
+            ImportBatch.workspace_id == workspace.id,
+        ).first()
+        if not batch:
+            raise HTTPException(status_code=404, detail="Import not found")
+        summary = workflow_summary(db, batch)
+        if summary["phase_states"]["data_engineering"] != "complete":
+            raise HTTPException(
+                status_code=409,
+                detail="Current quality and canonical integration are required before analysis.",
+            )
+        workflow_state = db.query(ImportWorkflowState).filter(
+            ImportWorkflowState.import_batch_id == batch.id,
+            ImportWorkflowState.workspace_id == workspace.id,
+        ).with_for_update().first()
+        if not workflow_state:
+            workflow_state = ensure_workflow_state(db, batch)
+        if workflow_state.analysis_run_id:
+            current_run = db.query(AnalysisRun).filter(
+                AnalysisRun.id == workflow_state.analysis_run_id,
+                AnalysisRun.workspace_id == workspace.id,
+            ).first()
+            if current_run and current_run.status == "FEATURE_ENGINEERING":
+                raise HTTPException(
+                    status_code=409,
+                    detail="The linked workspace analysis is already running.",
+                )
+
     analysis = AnalysisRun(
         workspace_id=workspace.id,
         status="FEATURE_ENGINEERING",
@@ -82,16 +134,23 @@ def create_analysis(
     analysis_id = analysis.id
     db.add(analysis)
     db.flush()
+    analysis.source_import_ids = source_import_ids
+    if workflow_state:
+        if payload.import_id not in source_import_ids:
+            db.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail="The import is not part of the current workspace dataset.",
+            )
+        workflow_state.workflow_status = "IN_PROGRESS"
+        workflow_state.analysis_run_id = analysis.id
+        workflow_state.completed_at = None
+        workflow_state.completed_etl_execution_id = None
+        workflow_state.completed_mapping_fingerprint = None
+        db.commit()
     try:
         snapshots = build_rfm(db, workspace.id, analysis)
         analysis.data_fingerprint = data_fingerprint(snapshots, reference)
-        analysis.source_import_ids = [
-            item.id
-            for item in db.query(ImportBatch.id).filter(
-                ImportBatch.workspace_id == workspace.id,
-                ImportBatch.status == "COMPLETED",
-            ).all()
-        ]
         run_segmentation(db, workspace.id, analysis, payload.segment_count)
         churn_result = run_churn(db, workspace.id, analysis, payload.inactivity_days)
         analysis.model_artifact_path = _save_model_artifact(analysis_id, churn_result["model"])
@@ -119,6 +178,45 @@ def create_analysis(
         raise HTTPException(status_code=500, detail=message) from exc
 
 
+@router.get("/runs")
+def list_analysis_runs(
+    workspace_id: str,
+    import_id: str | None = None,
+    db: Session = Depends(get_db),
+    workspace=Depends(get_workspace),
+):
+    if import_id and not db.query(ImportBatch.id).filter(
+        ImportBatch.id == import_id,
+        ImportBatch.workspace_id == workspace.id,
+    ).first():
+        raise HTTPException(status_code=404, detail="Import not found")
+
+    runs = (
+        db.query(AnalysisRun)
+        .filter(AnalysisRun.workspace_id == workspace.id)
+        .order_by(AnalysisRun.created_at.desc())
+        .all()
+    )
+    if import_id:
+        runs = [
+            run for run in runs
+            if import_id in (run.source_import_ids or [])
+        ]
+    return [
+        {
+            "id": run.id,
+            "status": run.status,
+            "created_at": run.created_at,
+            "completed_at": run.completed_at,
+            "error": run.error,
+            "configuration": run.configuration,
+            "data_fingerprint": run.data_fingerprint,
+            "source_import_ids": run.source_import_ids,
+        }
+        for run in runs
+    ]
+
+
 @router.get("/runs/{analysis_id}")
 def get_analysis(analysis_id: str, workspace_id: str, db: Session = Depends(get_db), workspace=Depends(get_workspace)):
     analysis = db.query(AnalysisRun).filter(
@@ -143,19 +241,40 @@ def get_analysis(analysis_id: str, workspace_id: str, db: Session = Depends(get_
     }
 
 
+def _validate_analysis_run(db: Session, workspace_id: str, analysis_run_id: str) -> None:
+    if not db.query(AnalysisRun.id).filter(
+        AnalysisRun.id == analysis_run_id,
+        AnalysisRun.workspace_id == workspace_id,
+    ).first():
+        raise HTTPException(status_code=404, detail="Analysis run not found")
+
+
 @router.get("/dashboard")
-def dashboard(workspace_id: str, db: Session = Depends(get_db), workspace=Depends(get_workspace)):
+def dashboard(
+    workspace_id: str,
+    analysis_run_id: str | None = None,
+    db: Session = Depends(get_db),
+    workspace=Depends(get_workspace),
+):
+    if analysis_run_id:
+        _validate_analysis_run(db, workspace.id, analysis_run_id)
     customers = db.query(func.count(Customer.id)).filter(Customer.workspace_id == workspace.id).scalar() or 0
     orders = db.query(func.count(Order.id)).filter(Order.workspace_id == workspace.id).scalar() or 0
     revenue = db.query(func.sum(Order.total_amount)).filter(
         Order.workspace_id == workspace.id,
         Order.status != "CANCELLED",
     ).scalar() or 0
-    at_risk = db.query(func.count(CustomerPrediction.id)).filter(
+    prediction_query = db.query(func.count(CustomerPrediction.id)).filter(
         CustomerPrediction.workspace_id == workspace.id,
         CustomerPrediction.risk_level.in_(["MEDIUM", "HIGH"]),
-    ).scalar() or 0
+    )
+    if analysis_run_id:
+        prediction_query = prediction_query.filter(
+            CustomerPrediction.analysis_run_id == analysis_run_id
+        )
+    at_risk = prediction_query.scalar() or 0
     return {
+        "analysis_run_id": analysis_run_id,
         "total_customers": customers,
         "total_orders": orders,
         "total_revenue": float(revenue),
@@ -168,19 +287,46 @@ def dashboard(workspace_id: str, db: Session = Depends(get_db), workspace=Depend
 
 
 @router.get("/segments")
-def segments(workspace_id: str, db: Session = Depends(get_db), workspace=Depends(get_workspace)):
-    items = db.query(CustomerSegment).filter(CustomerSegment.workspace_id == workspace.id).all()
+def segments(
+    workspace_id: str,
+    analysis_run_id: str | None = None,
+    db: Session = Depends(get_db),
+    workspace=Depends(get_workspace),
+):
+    if analysis_run_id:
+        _validate_analysis_run(db, workspace.id, analysis_run_id)
+    query = db.query(CustomerSegment).filter(CustomerSegment.workspace_id == workspace.id)
+    if analysis_run_id:
+        query = query.filter(CustomerSegment.analysis_run_id == analysis_run_id)
+    items = query.all()
     return [
-        {"customer_id": item.customer_id, "cluster": item.cluster, "label": item.label}
+        {
+            "analysis_run_id": item.analysis_run_id,
+            "customer_id": item.customer_id,
+            "cluster": item.cluster,
+            "label": item.label,
+        }
         for item in items
     ]
 
-
 @router.get("/churn")
-def churn(workspace_id: str, db: Session = Depends(get_db), workspace=Depends(get_workspace)):
-    items = db.query(CustomerPrediction).filter(CustomerPrediction.workspace_id == workspace.id).all()
+def churn(
+    workspace_id: str,
+    analysis_run_id: str | None = None,
+    db: Session = Depends(get_db),
+    workspace=Depends(get_workspace),
+):
+    if analysis_run_id:
+        _validate_analysis_run(db, workspace.id, analysis_run_id)
+    query = db.query(CustomerPrediction).filter(
+        CustomerPrediction.workspace_id == workspace.id
+    )
+    if analysis_run_id:
+        query = query.filter(CustomerPrediction.analysis_run_id == analysis_run_id)
+    items = query.all()
     return [
         {
+            "analysis_run_id": item.analysis_run_id,
             "prediction_id": item.id,
             "customer_id": item.customer_id,
             "probability": item.probability,

@@ -1,4 +1,5 @@
 import { ChangeEvent, DragEvent, FormEvent, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   acceptedDatasetExtensions,
   DatasetUploadProps,
@@ -36,7 +37,12 @@ function fileKey(file: File): string {
   return `${file.name}:${file.size}:${file.lastModified}`;
 }
 
-export function DatasetUpload({ onUpload }: DatasetUploadProps) {
+export function DatasetUpload({
+  onUpload,
+  ready = true,
+  unavailableReason,
+  requiresSignIn = false
+}: DatasetUploadProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -92,7 +98,7 @@ export function DatasetUpload({ onUpload }: DatasetUploadProps) {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (files.length === 0 || !onUpload) return;
+    if (files.length === 0 || !onUpload || !ready) return;
 
     setError(null);
     setState("uploading");
@@ -106,6 +112,11 @@ export function DatasetUpload({ onUpload }: DatasetUploadProps) {
   }
 
   const isUploading = state === "uploading";
+  const blockedReason = !onUpload
+    ? "Upload is unavailable. Refresh the page to try again."
+    : !ready
+      ? unavailableReason ?? "Preparing your workspace…"
+      : null;
 
   return (
     <form className="upload-card" onSubmit={handleSubmit}>
@@ -127,6 +138,16 @@ export function DatasetUpload({ onUpload }: DatasetUploadProps) {
               <ul className="upload-file-list">
                 {files.map((file, index) => (
                   <li key={fileKey(file)} className="upload-file-card" title={file.name}>
+                    <svg
+                      className="upload-file-shape"
+                      viewBox="0 0 120 150"
+                      preserveAspectRatio="none"
+                      aria-hidden="true"
+                    >
+                      <path className="upload-file-shape-page" d="M12 3h64l32 32v112H12z" />
+                      <path className="upload-file-shape-fold" d="M76 3v32h32z" />
+                      <path className="upload-file-shape-fold-line" d="M76 3v32h32" />
+                    </svg>
                     <span className="upload-file-ext">{formatExtension(file)}</span>
                     <span className="upload-file-name">{file.name}</span>
                     <span className="upload-file-size">{formatSize(file.size)}</span>
@@ -183,8 +204,19 @@ export function DatasetUpload({ onUpload }: DatasetUploadProps) {
       </div>
 
       {error && <p className="upload-feedback upload-feedback-error" role="alert">{error}</p>}
+      {blockedReason ? (
+        <p className="upload-feedback" role="status">
+          {blockedReason}
+          {requiresSignIn ? (
+            <>
+              {" "}
+              <Link to="/login">Sign in</Link> or <Link to="/register">create an account</Link>.
+            </>
+          ) : null}
+        </p>
+      ) : null}
       {state === "success" && <p className="upload-feedback upload-feedback-success" role="status">Upload started. Next, map your fields so we can validate the data.</p>}
-      <button className="button button-primary upload-submit" type="submit" disabled={files.length === 0 || !onUpload || isUploading}>
+      <button className="button button-primary upload-submit" type="submit" disabled={files.length === 0 || isUploading || Boolean(blockedReason)}>
         {isUploading ? "Uploading..." : "Upload And Next"}
       </button>
     </form>

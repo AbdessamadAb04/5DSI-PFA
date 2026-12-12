@@ -1,6 +1,12 @@
 import { environment } from "@/app/config/environment";
+import { mockApiResponse } from "@/modules/data-import/mocks/mockBackend";
+import {
+  ACCESS_TOKEN_STORAGE_KEY,
+  getSessionToken,
+  invalidateSession
+} from "@/shared/auth/session-service";
 
-export const ACCESS_TOKEN_STORAGE_KEY = "nextlytics.accessToken";
+export { ACCESS_TOKEN_STORAGE_KEY };
 
 export class ApiError extends Error {
   readonly status: number;
@@ -17,15 +23,6 @@ export class ApiError extends Error {
 type RequestOptions = Omit<RequestInit, "body"> & {
   body?: BodyInit | Record<string, unknown> | null;
 };
-
-function getAccessToken(): string | null {
-  const envToken = import.meta.env.VITE_AUTH_TOKEN;
-  if (envToken) return envToken;
-  if (typeof localStorage !== "undefined") {
-    return localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
-  }
-  return null;
-}
 
 function messageFromDetail(detail: unknown, fallback: string): string {
   if (typeof detail === "string") return detail;
@@ -46,11 +43,19 @@ function messageFromDetail(detail: unknown, fallback: string): string {
   return fallback;
 }
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+async function request<T>(
+  path: string,
+  options: RequestOptions = {}
+): Promise<T> {
+  if (environment.useMockData) {
+    const mocked = mockApiResponse(path, options.method ?? "GET");
+    if (mocked !== undefined) return mocked as T;
+  }
+
   const headers = new Headers(options.headers);
   headers.set("Accept", "application/json");
 
-  const token = getAccessToken();
+  const token = getSessionToken();
   if (token && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`);
   }
@@ -68,6 +73,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   });
 
   if (!response.ok) {
+    if (response.status === 401 && token) invalidateSession();
     const text = await response.text();
     let payload: unknown = text;
     try {
@@ -96,6 +102,8 @@ export const apiClient = {
     request<T>(path, { ...options, method: "POST", body }),
   put: <T>(path: string, body?: RequestOptions["body"], options?: RequestOptions) =>
     request<T>(path, { ...options, method: "PUT", body }),
+  delete: <T>(path: string, options?: RequestOptions) =>
+    request<T>(path, { ...options, method: "DELETE" }),
   patch: <T>(path: string, body?: RequestOptions["body"], options?: RequestOptions) =>
     request<T>(path, { ...options, method: "PATCH", body })
 };

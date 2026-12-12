@@ -1,44 +1,6 @@
 import type { ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
-import { DatasetUpload } from "@/modules/data-import/components/DatasetUpload";
-import { uploadDataset } from "@/modules/data-import/services/import-service";
-import { environment } from "@/app/config/environment";
 
 /* â”€â”€ Static data â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
-interface QuickStep {
-  title: string;
-  icon: ReactNode;
-}
-
-const quickSteps: QuickStep[] = [
-  {
-    title: "Import your data",
-    icon: (
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M12 16V4m0 0L7 9m5-5 5 5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" />
-      </svg>
-    ),
-  },
-  {
-    title: "Discover your insights",
-    icon: (
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M3 3v18h18" />
-        <path d="M7 15l4-4 3 3 5-6" />
-      </svg>
-    ),
-  },
-  {
-    title: "Get AI recommendations",
-    icon: (
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3z" />
-        <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z" />
-      </svg>
-    ),
-  },
-];
 
 interface Feature {
   icon: ReactNode;
@@ -109,19 +71,6 @@ const formats: FileFormat[] = [
 /* â”€â”€ Component â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 export function Home() {
-  const navigate = useNavigate();
-  const upload = environment.workspaceId
-    ? async (files: File[]) => {
-        const workspaceId = environment.workspaceId as string;
-        let lastImportId: string | null = null;
-        for (const file of files) {
-          const result = await uploadDataset(file, workspaceId);
-          lastImportId = result.id;
-        }
-        if (lastImportId) navigate(`/imports/${lastImportId}`);
-      }
-    : undefined;
-
   return (
     <div className="home-page">
 
@@ -141,32 +90,6 @@ export function Home() {
         </p>
       </section>
 
-      {/* â”€â”€ Dataset upload â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
-      <DatasetUpload onUpload={upload} />
-
-      {/* â”€â”€ Quick steps â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
-      <section className="home-steps-section" aria-label="How Nextlytics works">
-        <ol className="home-steps">
-          {quickSteps.map((step, index) => (
-            <li key={step.title} className="home-step">
-              {index > 0 ? (
-                <span className="home-step-direction" aria-hidden="true">
-                  <svg viewBox="0 0 24 24">
-                    <path d="m5 5 7 7-7 7" />
-                    <path d="m12 5 7 7-7 7" />
-                  </svg>
-                </span>
-              ) : null}
-              <span className="home-step-number">{index + 1}</span>
-              <div className="home-step-heading">
-                <span className="home-step-icon" aria-hidden="true">{step.icon}</span>
-                <h3>{step.title}</h3>
-              </div>
-            </li>
-          ))}
-        </ol>
-      </section>
-
       {/* â”€â”€ CubixStudio attribution â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
       <div className="cubix-attribution" aria-label="Brand attribution">
         <span className="cubix-rule" aria-hidden="true" />
@@ -180,6 +103,7 @@ export function Home() {
       {/* â”€â”€ Capabilities â€” premium benefit blocks â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
       <section className="home-capabilities-section" aria-label="Nextlytics capabilities">
         <div className="home-capabilities-header">
+          <span className="home-eyebrow-badge">Customer Intelligence</span>
           <h2 className="home-capabilities-title">Your customer data, turned into decisions.</h2>
           <p className="home-capabilities-sub">
             Import once, confirm the data, and act on clear segments and churn signals â€” without adding a data team.

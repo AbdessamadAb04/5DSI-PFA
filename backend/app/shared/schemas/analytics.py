@@ -1,10 +1,11 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class AnalysisCreate(BaseModel):
     reference_date: str | None = None
-    inactivity_days: int = 90
-    segment_count: int | None = None
+    inactivity_days: int = Field(default=90, ge=1)
+    segment_count: int | None = Field(default=None, ge=2)
+    import_id: str | None = None
 
 
 class AnalysisResponse(BaseModel):

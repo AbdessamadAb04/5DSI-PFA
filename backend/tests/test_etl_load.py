@@ -64,6 +64,7 @@ def _batch(db: Session, workspace: Workspace, tmp_path: Path, content: str) -> I
     db.add(MappingConfig(import_batch_id=import_id, mapping=MAPPING, confirmed=True))
     db.flush()
     columns = content.splitlines()[0].split(",")
+    fingerprint = mapping_fingerprint(MAPPING, columns)
     db.add(
         ETLExecution(
             import_batch_id=import_id,
@@ -75,8 +76,19 @@ def _batch(db: Session, workspace: Workspace, tmp_path: Path, content: str) -> I
                 "validation": {
                     "valid": True,
                     "issues": [],
-                    "mapping_fingerprint": mapping_fingerprint(MAPPING, columns),
-                }
+                    "mapping_fingerprint": fingerprint,
+                    "attempt": 0,
+                },
+                "quality": {
+                    "score": 100,
+                    "completeness": 100,
+                    "uniqueness": 100,
+                    "validity": 100,
+                    "consistency": 100,
+                    "issues": [],
+                    "mapping_fingerprint": fingerprint,
+                    "attempt": 0,
+                },
             },
         )
     )

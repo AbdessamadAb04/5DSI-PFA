@@ -145,7 +145,9 @@ def test_validation_accepts_the_same_date_formats(staging) -> None:
 
     assert validate_extraction(accepted, mapping).valid is True
     issues = validate_extraction(rejected, mapping).issues
-    assert [(issue.field, issue.severity, issue.count) for issue in issues] == [("order_date", "BLOCKER", 2)]
+    assert [(issue.field, issue.severity, issue.count) for issue in issues] == [
+        ("order.order_date", "BLOCKER", 2)
+    ]
 
 
 @pytest.fixture
@@ -194,7 +196,12 @@ def test_pipeline_persists_normalized_data_and_reports(client: TestClient) -> No
     assert set(REPORT_KEYS) <= set(result["reports"])
     assert result["reports"]["deduplication"]["totals"]["removed"] == 1
     assert result["reports"]["deduplication"]["totals"]["flagged"] == 2
-    assert result["reports"]["load"] == {"customers": 3, "orders": 3, "order_items": 4, "products": 2}
+    assert {
+        key: result["reports"]["load"][key]
+        for key in ("customers", "orders", "order_items", "products")
+    } == {"customers": 3, "orders": 3, "order_items": 4, "products": 2}
+    assert result["reports"]["load"]["mapping_fingerprint"]
+    assert result["reports"]["load"]["attempt"] == result["reports"]["attempt"]
 
     with SessionLocal() as db:
         customers = {c.external_id: c for c in db.query(Customer).filter(Customer.workspace_id == workspace_id)}

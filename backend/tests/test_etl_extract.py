@@ -85,6 +85,25 @@ def test_staging_writes_one_parquet_per_sheet(tmp_path: Path, monkeypatch, xlsx_
     assert xlsx_path.read_bytes() == original_bytes
 
 
+def test_staging_artifacts_are_namespaced_by_workspace(
+    tmp_path: Path,
+    monkeypatch,
+    xlsx_path: Path,
+) -> None:
+    monkeypatch.setattr(
+        "app.etl.extract.get_settings",
+        lambda: type("Settings", (), {"storage_root": str(tmp_path)}),
+    )
+
+    result = extract_to_staging("import-1", xlsx_path, "workspace-1")
+
+    assert result.workspace_id == "workspace-1"
+    assert all(
+        Path(sheet.parquet_path).parent == tmp_path / "staging" / "workspace-1" / "import-1"
+        for sheet in result.sheets
+    )
+
+
 def test_legacy_xls_is_rejected(tmp_path: Path) -> None:
     legacy_path = tmp_path / "customers.xls"
     legacy_path.write_bytes(b"legacy")

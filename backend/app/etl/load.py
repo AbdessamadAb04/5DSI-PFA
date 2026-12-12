@@ -1,3 +1,12 @@
+"""Canonical load: prepared columns -> Customer / Order / Product / OrderItem.
+
+Prepared columns come from the compiled mapping projection. Version-0 mappings keep their
+historical prepared columns (including a single ``unit_price`` that fed both the product
+and the order-item price); version-1 mappings use distinct ``product_unit_price`` and
+``quantity``/``unit_price`` columns plus ``order_customer_external_id`` for multi-sheet
+order rows.
+"""
+
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -7,6 +16,7 @@ from sqlalchemy import Connection
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app.etl.canonical_schema import LEGACY_SCHEMA_VERSION
 from app.etl.schemas import ExtractionResult
 from app.etl.transform import prepare_dataset
 from app.modules import Customer, Order, OrderItem, Product
@@ -15,6 +25,12 @@ CUSTOMER_CONFLICT = ["workspace_id", "external_id"]
 PRODUCT_CONFLICT = ["workspace_id", "external_id"]
 ORDER_CONFLICT = ["workspace_id", "external_id"]
 ORDER_ITEM_CONFLICT = ["order_id", "product_id"]
+
+CUSTOMER_KEY = "customer_external_id"
+ORDER_KEY = "order_external_id"
+ORDER_CUSTOMER_KEY = "order_customer_external_id"
+ORDER_DATE = "order_date"
+PRODUCT_KEY = "product_external_id"
 
 
 def _text(value: object) -> str | None:
@@ -32,6 +48,17 @@ def _date(value: object) -> date:
         return date.fromisoformat(text[:10])
     except ValueError as exc:
         raise ValueError(f"Invalid order date: {text}") from exc
+
+
+def _optional_date(value: object) -> date | None:
+    """Optional date: an unparseable value is a validation warning, not a load failure."""
+    text = _text(value)
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
 
 
 def _decimal(value: object) -> Decimal:
@@ -75,12 +102,28 @@ def _read_prepared(extraction: ExtractionResult, prepared_root: str) -> pl.DataF
     return pl.concat(frames, how="diagonal_relaxed")
 
 
-def _unique_rows(frame: pl.DataFrame, columns: list[str], builder) -> list[dict]:
+def _merge_customer_rows(frame: pl.DataFrame, workspace_id: str) -> list[dict]:
+    """Deduplicate customers by external_id while preserving non-null sheet attributes."""
     rows: dict[str, dict] = {}
-    for row in frame.select(columns).iter_rows(named=True):
-        key = str(builder(row)[columns[0]])
-        if key not in rows:
-            rows[key] = builder(row)
+    for row in frame.iter_rows(named=True):
+        external_id = _text(row["external_id"])
+        if not external_id:
+            continue
+        candidate = {
+            "workspace_id": workspace_id,
+            "external_id": external_id,
+            "name": _text(row.get("name")),
+            "email": _text(row.get("email")),
+            "phone": _text(row.get("phone")),
+            "registration_date": _optional_date(row.get("registration_date")),
+        }
+        existing = rows.get(external_id)
+        if existing is None:
+            rows[external_id] = candidate
+            continue
+        for field in ("name", "email", "phone", "registration_date"):
+            if existing[field] is None and candidate[field] is not None:
+                existing[field] = candidate[field]
     return list(rows.values())
 
 
@@ -91,42 +134,38 @@ def load_canonical(
     mapping: dict[str, str],
     prepared_root: str,
     sheet_mappings: dict[str, dict[str, str]] | None = None,
+    schema_version: int = LEGACY_SCHEMA_VERSION,
 ) -> dict[str, int]:
+    del schema_version  # the prepared dataset already carries the projected columns
     frame = _read_prepared(extraction, prepared_root)
     present = set(frame.columns)
 
-    def column(target: str) -> str | None:
-        return target if target in present else None
+    def column(*candidates: str) -> str | None:
+        return next((name for name in candidates if name in present), None)
 
-    customer_key = column("customer_external_id")
-    order_key = column("order_external_id")
-    order_date = column("order_date")
-    if not customer_key or not order_key or not order_date:
-        raise ValueError("customer_external_id, order_external_id and order_date must be mapped")
+    customer_key = column(CUSTOMER_KEY)
+    order_key = column(ORDER_KEY)
+    order_date = column(ORDER_DATE)
+    order_customer_key = column(ORDER_CUSTOMER_KEY)
+    if not customer_key and not order_customer_key:
+        raise ValueError(
+            "customer_external_id or order_customer_external_id must be mapped"
+        )
+    if not order_key or not order_date:
+        raise ValueError("order_external_id and order_date must be mapped")
 
     counts = {"customers": 0, "orders": 0, "order_items": 0, "products": 0}
     try:
+        identity_columns = [name for name in (customer_key, order_customer_key) if name]
         customer_source = frame.select(
-            pl.col(customer_key).alias("external_id"),
+            pl.coalesce([pl.col(name) for name in identity_columns]).alias("external_id"),
             *[
                 pl.col(target).alias(target)
                 for target in ("name", "email", "phone", "registration_date")
                 if column(target)
             ],
         )
-        customer_rows = _unique_rows(
-            customer_source,
-            customer_source.columns,
-            lambda row: {
-                "workspace_id": workspace_id,
-                "external_id": _text(row["external_id"]),
-                "name": _text(row.get("name")),
-                "email": _text(row.get("email")),
-                "phone": _text(row.get("phone")),
-                "registration_date": None,
-            },
-        )
-        customer_rows = [row for row in customer_rows if row["external_id"]]
+        customer_rows = _merge_customer_rows(customer_source, workspace_id)
         customer_ids = _upsert(
             db.connection(),
             Customer,
@@ -139,9 +178,10 @@ def load_canonical(
             row["external_id"]: customer_id for row, customer_id in zip(customer_rows, customer_ids)
         }
 
+        order_customer_column = order_customer_key or customer_key
         order_source = frame.select(
             pl.col(order_key).alias("external_id"),
-            pl.col(customer_key).alias("customer_external_id"),
+            pl.col(order_customer_column).alias("customer_external_id"),
             pl.col(order_date).alias("order_date"),
             *([pl.col("total_amount").alias("total_amount")] if column("total_amount") else []),
             *([pl.col("status").alias("status")] if column("status") else []),
@@ -151,6 +191,8 @@ def load_canonical(
             external_id = _text(row["external_id"])
             customer_external = _text(row["customer_external_id"])
             if not external_id or not customer_external:
+                continue
+            if customer_external not in customer_by_key:
                 continue
             if any(order["external_id"] == external_id for order in order_rows):
                 continue
@@ -174,14 +216,15 @@ def load_canonical(
         counts["orders"] = len(order_ids)
         order_by_key = {row["external_id"]: order_id for row, order_id in zip(order_rows, order_ids)}
 
-        product_key = column("product_external_id") or column("sku")
+        product_key = column(PRODUCT_KEY) or column("sku")
+        product_price_column = column("product_unit_price", "unit_price")
         product_by_key: dict[str, str] = {}
         if product_key and product_key in frame.columns:
             product_source = frame.select(
                 pl.col(product_key).alias("external_id"),
                 *[
                     pl.col(target).alias(target)
-                    for target in ("sku", "category", "unit_price")
+                    for target in ("sku", "product_name", "category")
                     if column(target)
                 ],
             )
@@ -195,11 +238,26 @@ def load_canonical(
                         "workspace_id": workspace_id,
                         "external_id": external_id,
                         "sku": _text(row.get("sku")),
-                        "name": None,
+                        "name": _text(row.get("product_name")),
                         "category": _text(row.get("category")),
-                        "unit_price": _decimal(row["unit_price"]) if row.get("unit_price") is not None else None,
+                        "unit_price": None,
                     }
                 )
+            # Prices are read per row: the first non-empty value for a product wins.
+            if product_price_column:
+                prices: dict[str, Decimal] = {}
+                for row in frame.select(
+                    pl.col(product_key).alias("external_id"),
+                    pl.col(product_price_column).alias("price"),
+                ).iter_rows(named=True):
+                    external_id = _text(row["external_id"])
+                    if not external_id or external_id in prices:
+                        continue
+                    if row.get("price") is None:
+                        continue
+                    prices[external_id] = _decimal(row["price"])
+                for product_row in product_rows:
+                    product_row["unit_price"] = prices.get(product_row["external_id"])
             product_ids = _upsert(
                 db.connection(),
                 Product,
@@ -225,7 +283,11 @@ def load_canonical(
                 product_id = product_by_key.get(product_external)
                 if not order_id or not product_id:
                     continue
-                quantity = _integer(row[quantity_column]) if quantity_column and row.get(quantity_column) is not None else 1
+                quantity = (
+                    _integer(row[quantity_column])
+                    if quantity_column and row.get(quantity_column) is not None
+                    else 1
+                )
                 unit_price = (
                     _decimal(row[unit_price_column])
                     if unit_price_column and row.get(unit_price_column) is not None
@@ -266,6 +328,15 @@ def load_from_source(
     extraction: ExtractionResult,
     mapping: dict[str, str],
     sheet_mappings: dict[str, dict[str, str]] | None = None,
+    schema_version: int = LEGACY_SCHEMA_VERSION,
 ) -> dict[str, int]:
-    artifacts = prepare_dataset(extraction, mapping, sheet_mappings)
-    return load_canonical(db, workspace_id, extraction, mapping, artifacts["prepared"], sheet_mappings)
+    artifacts = prepare_dataset(extraction, mapping, sheet_mappings, schema_version)
+    return load_canonical(
+        db,
+        workspace_id,
+        extraction,
+        mapping,
+        artifacts["prepared"],
+        sheet_mappings,
+        schema_version,
+    )

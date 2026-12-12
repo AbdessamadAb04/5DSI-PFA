@@ -1,4 +1,5 @@
 import type { ValidationResult } from "@/modules/data-import/types/import";
+import { WorkflowSection, WorkflowStepBody } from "@/modules/data-import/components/WorkflowStepBody";
 
 type ValidationPanelProps = {
   validation: ValidationResult | null;
@@ -16,22 +17,21 @@ export function ValidationPanel({
   onValidate
 }: ValidationPanelProps) {
   return (
-    <section className="import-panel" aria-labelledby="validation-heading">
-      <header className="import-panel-header">
-        <div>
-          <h2 id="validation-heading">Validate</h2>
-          <p>We check the confirmed mapping before anything is saved.</p>
-        </div>
-        <button
-          type="button"
-          className="button button--primary"
-          onClick={onValidate}
-          disabled={disabled || busy}
-        >
-          {busy ? "Validating…" : validation ? "Re-validate" : "Validate mapping"}
-        </button>
-      </header>
-
+    <WorkflowStepBody>
+      <WorkflowSection
+        title="Validate"
+        description="We check the confirmed mapping before anything is saved."
+        action={
+          <button
+            type="button"
+            className="button button--secondary"
+            onClick={onValidate}
+            disabled={disabled || busy}
+          >
+            {busy ? "Validating…" : validation ? "Re-validate" : "Validate mapping"}
+          </button>
+        }
+      >
       {clientErrors.length > 0 ? (
         <div className="import-alert import-alert--error" role="alert">
           <strong>Resolve these mapping issues first</strong>
@@ -80,6 +80,7 @@ export function ValidationPanel({
           </table>
         </div>
       )}
-    </section>
+      </WorkflowSection>
+    </WorkflowStepBody>
   );
 }
