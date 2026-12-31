@@ -1,0 +1,27 @@
+\babel@toc {french}{}\relax 
+\addvspace {10\p@ }
+\contentsline {figure}{\numberline {I.1}{\ignorespaces Architecture technique actuelle de Nextlytics}}{6}{figure.caption.19}%
+\contentsline {figure}{\numberline {I.2}{\ignorespaces Pipeline d'ingestion effectivement implémenté}}{7}{figure.caption.22}%
+\contentsline {figure}{\numberline {I.3}{\ignorespaces Chaîne analytique actuelle, avec résultats expérimentaux}}{8}{figure.caption.23}%
+\contentsline {figure}{\numberline {I.4}{\ignorespaces Diagramme de Gantt prévisionnel détaillé du projet sur sept semaines de Sprints}}{11}{figure.caption.26}%
+\addvspace {10\p@ }
+\contentsline {figure}{\numberline {II.1}{\ignorespaces Diagramme de cas d'utilisation global : chaque action métier inclut l'authentification}}{22}{figure.caption.28}%
+\contentsline {figure}{\numberline {II.2}{\ignorespaces Séquence réelle d'import, validation et persistance synchrone}}{26}{figure.caption.33}%
+\contentsline {figure}{\numberline {II.3}{\ignorespaces Séquence synchrone d'une analyse analytique expérimentale}}{27}{figure.caption.35}%
+\contentsline {figure}{\numberline {II.4}{\ignorespaces Consultation des résultats analytiques exposés par l'API}}{27}{figure.caption.36}%
+\contentsline {figure}{\numberline {II.5}{\ignorespaces Entités de la plateforme et du cycle de vie des imports}}{28}{figure.caption.39}%
+\contentsline {figure}{\numberline {II.6}{\ignorespaces Entités du modèle CRM canonique}}{28}{figure.caption.41}%
+\contentsline {figure}{\numberline {II.7}{\ignorespaces Entités d'analyse client, de prédiction et de recommandation}}{29}{figure.caption.43}%
+\addvspace {10\p@ }
+\contentsline {figure}{\numberline {III.1}{\ignorespaces Architecture globale de Nextlytics{}}}{31}{figure.caption.44}%
+\contentsline {figure}{\numberline {III.2}{\ignorespaces Séquence réelle d'authentification et de contrôle d'accès par workspace}}{35}{figure.caption.50}%
+\contentsline {figure}{\numberline {III.3}{\ignorespaces Étape File Import \& Extraction : dépôt du fichier et extraction initiale}}{36}{figure.caption.53}%
+\contentsline {figure}{\numberline {III.4}{\ignorespaces Étape Schema \& Column Mapping : confirmation des correspondances de colonnes}}{38}{figure.caption.54}%
+\contentsline {figure}{\numberline {III.5}{\ignorespaces Phase Data Engineering : rapport de qualité et écriture dans le modèle canonique}}{38}{figure.caption.55}%
+\contentsline {figure}{\numberline {III.6}{\ignorespaces Phase Data Intelligence : résultats analytiques marqués expérimentaux}}{39}{figure.caption.56}%
+\contentsline {figure}{\numberline {III.7}{\ignorespaces Page de connexion : authentification par identifiants}}{39}{figure.caption.57}%
+\contentsline {figure}{\numberline {III.8}{\ignorespaces Vue d'ensemble du workspace : santé des données et schéma}}{39}{figure.caption.58}%
+\contentsline {figure}{\numberline {III.9}{\ignorespaces Liste des imports : reprise et suivi des traitements}}{40}{figure.caption.59}%
+\contentsline {figure}{\numberline {III.10}{\ignorespaces Étape Data Validation : contrôle des correspondances et des champs requis}}{40}{figure.caption.60}%
+\contentsline {figure}{\numberline {III.11}{\ignorespaces Customer Intelligence Dashboard : synthèse des indicateurs clients}}{40}{figure.caption.61}%
+\addvspace {10\p@ }
