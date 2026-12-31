@@ -8,6 +8,9 @@ import {
 } from "@/modules/data-import/services/import-service";
 import type { ImportListItem } from "@/modules/data-import/types/import";
 import { stepLabel } from "@/modules/data-import/importPhases";
+import { LoadingMessage } from "@/shared/components/feedback/LoadingMessage";
+import { DEMO_IMPORT_ID, DEMO_WORKSPACE_ID } from "@/modules/demo/demoData";
+import { demoWorkflowServices } from "@/modules/demo/demoWorkflowBackend";
 
 const WORKFLOW_PHASE_LABELS: Record<ImportListItem["workflow_phase"], string> = {
   data_ingestion: "Data Ingestion",
@@ -33,6 +36,16 @@ export function WorkspaceImportsPage({ workspaceId }: { workspaceId: string }) {
   const loadImports = useCallback(async () => {
     setLoading(true);
     setError(null);
+    if (workspaceId === DEMO_WORKSPACE_ID) {
+      try {
+        setImports(await demoWorkflowServices.listImports(workspaceId));
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : "Could not load workspace imports.");
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
     try {
       setImports(await listImports(workspaceId));
     } catch (caught) {
@@ -47,6 +60,13 @@ export function WorkspaceImportsPage({ workspaceId }: { workspaceId: string }) {
   }, [loadImports]);
 
   async function startImport(files: File[]) {
+    if (workspaceId === DEMO_WORKSPACE_ID) {
+      navigate(
+        `/dashboard/workspace/${encodeURIComponent(workspaceId)}/imports/${encodeURIComponent(DEMO_IMPORT_ID)}`,
+        { state: { startWorkflowPlayback: true } }
+      );
+      return;
+    }
     let lastImportId: string | null = null;
     for (const file of files) {
       const result = await uploadDataset(file, workspaceId);
@@ -66,7 +86,9 @@ export function WorkspaceImportsPage({ workspaceId }: { workspaceId: string }) {
     setDeleting(true);
     setError(null);
     try {
-      await deleteImport(importToDelete.id, workspaceId);
+      if (workspaceId !== DEMO_WORKSPACE_ID) {
+        await deleteImport(importToDelete.id, workspaceId);
+      }
       setImports((currentImports) =>
         currentImports.filter((item) => item.id !== importToDelete.id)
       );
@@ -108,7 +130,7 @@ export function WorkspaceImportsPage({ workspaceId }: { workspaceId: string }) {
             </button>
           </div>
           {error ? <p className="workspace-imports-error" role="alert">{error}</p> : null}
-          {loading ? <p role="status">Loading imports…</p> : null}
+          {loading ? <LoadingMessage label="Loading imports" /> : null}
           {!loading && !error && imports.length === 0 ? (
             <p className="workspace-imports-empty">No files imported yet. Upload a file above to begin.</p>
           ) : null}
@@ -133,7 +155,10 @@ export function WorkspaceImportsPage({ workspaceId }: { workspaceId: string }) {
                     className="button button--secondary"
                     onClick={() =>
                       navigate(
-                        `/dashboard/workspace/${encodeURIComponent(workspaceId)}/imports/${encodeURIComponent(item.id)}`
+                        `/dashboard/workspace/${encodeURIComponent(workspaceId)}/imports/${encodeURIComponent(item.id)}`,
+                        workspaceId === DEMO_WORKSPACE_ID
+                          ? { state: { startWorkflowPlayback: true } }
+                          : undefined
                       )
                     }
                   >

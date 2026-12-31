@@ -19,6 +19,13 @@ type ContinueBarProps = {
   canContinue: boolean;
   hasPrevious: boolean;
   continueLabel: string;
+  playbackActive?: boolean;
+  onSkipPlayback?: () => void;
+  processingStepId?: string | null;
+  completedStepIds?: string[] | null;
+  actionStepId?: string | null;
+  actionStepDetail?: string | null;
+  restarting?: boolean;
   workflow?: WorkflowSummary | null;
   etlFailed?: boolean;
   etlError?: string | null;
@@ -37,6 +44,7 @@ type WorkflowIssue = {
   title: string;
   detail: string;
   targetStep: string | null;
+  tone: "action" | "error";
   onActivate?: () => void;
 };
 
@@ -48,7 +56,7 @@ function completionLabel(stepId: string): string {
 const TONE_LABELS: Record<Tone, string> = {
   pending: "Pending",
   complete: "Complete",
-  action: "Action needed",
+  action: "Action required",
   error: "Error"
 };
 
@@ -102,8 +110,10 @@ const RUNNING_DETAILS: Record<string, string> = {
 };
 
 const PENDING_REASONS = new Set([
-  "Workflow status is still loading.",
-  "The combined workspace analysis is still running."
+  "Workflow loading",
+  "The combined workspace analysis is still running.",
+  "Complete the previous required step before continuing.",
+  "The next step is not ready yet."
 ]);
 
 const ETL_STAGE_STEPS: Record<string, string> = {
@@ -119,18 +129,15 @@ function resolution(
   activeStep: string,
   stepState: WorkflowStepState,
   blockedReason: string | null,
-  systemError: string | null
+  systemError: string | null,
+  processingStepId: string | null
 ): { tone: Tone; message: string | null } {
-  if (stepState === "running") {
+  const isProcessing =
+    stepState === "running" ||
+    (activeStep === processingStepId && stepState !== "failed");
+  if (isProcessing) {
     const detail = RUNNING_DETAILS[activeStep] ?? "processing this step";
-    return { tone: "pending", message: `Dataset processing — ${detail}…` };
-  }
-
-  if (blockedReason) {
-    if (PENDING_REASONS.has(blockedReason)) {
-      return { tone: "pending", message: blockedReason };
-    }
-    return { tone: "action", message: `Action needed — ${blockedReason}` };
+    return { tone: "pending", message: `${detail}…` };
   }
 
   if (stepState === "failed") {
@@ -145,7 +152,7 @@ function resolution(
   if (stepState === "blocked" || stepState === "needs_attention") {
     return {
       tone: "action",
-      message: "Action needed — review this step before continuing."
+      message: "Action required — review this step before continuing."
     };
   }
 
@@ -156,6 +163,13 @@ function resolution(
         COMPLETE_MESSAGES[activeStep] ??
         "Dataset processed — this step completed successfully."
     };
+  }
+
+  if (blockedReason) {
+    if (PENDING_REASONS.has(blockedReason)) {
+      return { tone: "pending", message: blockedReason };
+    }
+    return { tone: "action", message: blockedReason };
   }
 
   return { tone: "pending", message: null };
@@ -171,6 +185,13 @@ export function ContinueBar({
   canContinue,
   hasPrevious,
   continueLabel,
+  playbackActive = false,
+  onSkipPlayback,
+  processingStepId = null,
+  completedStepIds = null,
+  actionStepId = null,
+  actionStepDetail = null,
+  restarting = false,
   workflow = null,
   etlFailed = false,
   etlError = null,
@@ -182,10 +203,6 @@ export function ContinueBar({
   onContinue
 }: ContinueBarProps) {
   const [stepsOpen, setStepsOpen] = useState(false);
-  const [issueNotice, setIssueNotice] = useState<{
-    tone: Tone;
-    message: string;
-  } | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -209,32 +226,83 @@ export function ContinueBar({
     };
   }, [stepsOpen]);
 
-  const resolved = resolution(activeStep, stepState, blockedReason, systemError);
+  const resolved = resolution(
+    activeStep,
+    stepState,
+    blockedReason,
+    systemError,
+    processingStepId
+  );
   const override =
-    issueNotice ??
-    (statusNotice && resolved.tone !== "action" && resolved.tone !== "error"
+    statusNotice && resolved.tone !== "action" && resolved.tone !== "error"
       ? statusNotice
-      : null);
+      : null;
   const tone = override?.tone ?? resolved.tone;
   const message = override?.message ?? resolved.message;
 
-  const stepStates = workflow?.step_states ?? {};
-  const completedSteps = WORKFLOW_STEPS.filter(
-    (step) => stepStates[step.id] === "complete"
+  const stepStates = restarting ? {} : workflow?.step_states ?? {};
+  const effectiveActionStepId = restarting ? null : actionStepId;
+  const completedIdSet =
+    restarting || !completedStepIds ? null : new Set(completedStepIds);
+  const completedSteps = WORKFLOW_STEPS.filter((step) =>
+    completedIdSet
+      ? completedIdSet.has(step.id)
+      : stepStates[step.id] === "complete"
   );
   const attentionSteps = WORKFLOW_STEPS.filter((step) => {
     const state = stepStates[step.id];
     return state === "failed" || state === "needs_attention";
   });
-  const reviewComplete = workflow?.workflow_status === "COMPLETED";
+  const reviewComplete = !restarting && workflow?.workflow_status === "COMPLETED";
+
+  const toneCounts: Record<Tone, number> = {
+    pending: 0,
+    complete: completedSteps.length,
+    action: 0,
+    error: 0
+  };
+  for (const step of WORKFLOW_STEPS) {
+    const isCompleted = completedIdSet
+      ? completedIdSet.has(step.id)
+      : stepStates[step.id] === "complete";
+    if (isCompleted) continue;
+    if (step.id === effectiveActionStepId) {
+      toneCounts.action += 1;
+      continue;
+    }
+    const state = stepStates[step.id];
+    if (state === "failed") toneCounts.error += 1;
+    else if (state === "needs_attention" || state === "blocked") {
+      toneCounts.action += 1;
+    }
+  }
+  if (!restarting) {
+    if (etlFailed) toneCounts.error += 1;
+    if (analysisError) toneCounts.error += 1;
+    if (pageError) toneCounts.error += 1;
+  }
+  const hasStatusCounts =
+    toneCounts.complete + toneCounts.action + toneCounts.error > 0;
 
   const issues: WorkflowIssue[] = [];
+  if (actionStepId) {
+    issues.push({
+      key: `action:${actionStepId}`,
+      title: "Action required",
+      detail:
+        actionStepDetail ??
+        `${stepLabel(actionStepId)} requires your input before the workflow can continue.`,
+      targetStep: actionStepId,
+      tone: "action"
+    });
+  }
   if (pageError) {
     issues.push({
       key: "page",
       title: "Workflow error",
       detail: pageError,
       targetStep: null,
+      tone: "error",
       onActivate: onReload
     });
   }
@@ -248,7 +316,8 @@ export function ContinueBar({
       targetStep:
         ETL_STAGE_STEPS[workflow?.etl_current_stage ?? ""] ??
         workflow?.current_step ??
-        null
+        null,
+      tone: "error"
     });
   }
   if (analysisError) {
@@ -256,27 +325,30 @@ export function ContinueBar({
       key: "analysis",
       title: "Analysis failure",
       detail: analysisError,
-      targetStep: "data_intelligence.customer_segmentation"
+      targetStep: "data_intelligence.customer_segmentation",
+      tone: "error"
     });
   }
   for (const step of attentionSteps) {
     const state = stepStates[step.id];
+    const failed = state === "failed";
     issues.push({
       key: `step:${step.id}`,
-      title: state === "failed" ? "Step failed" : "Step needs attention",
+      title: failed ? "Step failed" : "Action required",
       detail: `${stepLabel(step.id)} is marked as "${state?.replaceAll("_", " ")}". Open it to review the stage status and retry.`,
-      targetStep: step.id
+      targetStep: step.id,
+      tone: failed ? "error" : "action"
     });
   }
 
+  const visibleIssues = restarting ? [] : issues;
+
   function selectStep(stepId: string) {
-    setIssueNotice(null);
     setStepsOpen(false);
     onSelectStep?.(stepId);
   }
 
   function handleIssueClick(issue: WorkflowIssue) {
-    setIssueNotice({ tone: "error", message: issue.detail });
     setStepsOpen(false);
     if (issue.onActivate) {
       issue.onActivate();
@@ -286,12 +358,10 @@ export function ContinueBar({
   }
 
   function handlePreviousClick() {
-    setIssueNotice(null);
     onPrevious();
   }
 
   function handleContinueClick() {
-    setIssueNotice(null);
     onContinue();
   }
 
@@ -311,43 +381,77 @@ export function ContinueBar({
             <path d="M9 6h11M9 12h11M9 18h11" />
             <path d="m3.5 6 1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2" />
           </svg>
-          {completedSteps.length > 0 ? (
-            <span className="workflow-steps-toggle-count">
-              {completedSteps.length}
+          {hasStatusCounts ? (
+            <span className="workflow-steps-toggle-count" aria-hidden="true">
+              {toneCounts.error > 0 ? (
+                <span className="workflow-steps-count workflow-steps-count--error">
+                  {toneCounts.error}
+                </span>
+              ) : null}
+              {toneCounts.action > 0 ? (
+                <span className="workflow-steps-count workflow-steps-count--action">
+                  {toneCounts.action}
+                </span>
+              ) : null}
+              {toneCounts.complete > 0 ? (
+                <span className="workflow-steps-count workflow-steps-count--complete">
+                  {toneCounts.complete}
+                </span>
+              ) : null}
             </span>
           ) : null}
         </button>
 
         <div className="continue-bar-panel">
           <div className="continue-bar-status-wrap">
-            <span className={`continue-bar-status continue-bar-status--${tone}`}>
-              {TONE_LABELS[tone]}
-            </span>
+            {restarting ? null : (
+              <span className={`continue-bar-status continue-bar-status--${tone}`}>
+                {TONE_LABELS[tone]}
+              </span>
+            )}
           </div>
           <div className="continue-bar-copy">
-            {message ? (
+            {restarting ? (
+              <p className="continue-bar-hint continue-bar-hint--idle">
+                Workflow loading...
+              </p>
+            ) : message ? (
               <p className={`continue-bar-hint continue-bar-hint--${tone}`}>
                 {message}
               </p>
             ) : null}
           </div>
           <div className="continue-bar-actions">
-            <button
-              type="button"
-              className="button button--secondary"
-              onClick={handlePreviousClick}
-              disabled={!hasPrevious || busy}
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              className="button button-primary"
-              onClick={handleContinueClick}
-              disabled={!canContinue || busy}
-            >
-              {busy ? "Working…" : continueLabel}
-            </button>
+            {playbackActive ? (
+              <button
+                type="button"
+                className="button button--secondary"
+                onClick={onSkipPlayback}
+              >
+                Skip playback
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="button button--secondary"
+                  onClick={handlePreviousClick}
+                  disabled={!hasPrevious || busy}
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  className={continueLabel === "Next"
+                    ? "button button-primary continue-bar-action--next"
+                    : "button button-primary"}
+                  onClick={handleContinueClick}
+                  disabled={!canContinue || busy}
+                >
+                  {busy ? "Working…" : continueLabel}
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -374,18 +478,21 @@ export function ContinueBar({
               </button>
             </div>
 
-            {issues.length === 0 && completedSteps.length === 0 && !reviewComplete ? (
+            {visibleIssues.length === 0 && completedSteps.length === 0 && !reviewComplete ? (
               <p className="workflow-steps-empty">No steps completed yet.</p>
             ) : (
               <ol className="workflow-steps-list">
-                {issues.map((issue) => (
+                {visibleIssues.map((issue) => (
                   <li key={issue.key}>
                     <button
                       type="button"
                       title={issue.detail}
                       onClick={() => handleIssueClick(issue)}
                     >
-                      <span className="workflow-steps-alert" aria-hidden="true">
+                      <span
+                        className={`workflow-steps-alert workflow-steps-alert--${issue.tone}`}
+                        aria-hidden="true"
+                      >
                         !
                       </span>
                       <span>{issue.title}</span>

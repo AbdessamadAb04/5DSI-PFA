@@ -689,3 +689,20 @@ def test_scoped_mapping_and_validation_enforce_workspace_authorization(client: T
         f"/api/v1/workspaces/{workspace_id}/imports/{import_id}/validate",
         headers=other_headers,
     ).status_code in (403, 404)
+
+def test_duplicate_target_mapping_is_rejected(client: TestClient) -> None:
+    headers, workspace_id = _auth(client)
+    import_id = _upload(client, headers, workspace_id).json()["id"]
+    _await_mapping(client, headers, workspace_id, import_id)
+
+    response = _confirm(
+        client,
+        headers,
+        workspace_id,
+        import_id,
+        {"customer_id": "customer.external_id", "name": "customer.external_id"},
+        version=SCHEMA_V1,
+    )
+
+    assert response.status_code == 422
+    assert "mapped more than once" in response.json()["detail"]

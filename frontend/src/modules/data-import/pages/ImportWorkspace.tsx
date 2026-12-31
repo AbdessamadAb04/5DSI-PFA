@@ -13,7 +13,9 @@ import {
 } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { environment } from "@/app/config/environment";
+import { defaultWorkflowServices, type WorkflowServices } from "@/modules/data-import/types/workflowServices";
 import { ApiError } from "@/shared/services/api-client";
+import { LoadingMessage } from "@/shared/components/feedback/LoadingMessage";
 import { useSession } from "@/shared/session/SessionContext";
 import { ContinueBar } from "@/modules/data-import/components/ContinueBar";
 import { DataPreparationPanel } from "@/modules/data-import/components/DataPreparationPanel";
@@ -43,37 +45,13 @@ import {
   type MappingTab
 } from "@/modules/data-import/mapping";
 import {
-  completeWorkflow,
-  computeProfile,
-  computeQuality,
-  confirmMapping,
-  getExecution,
-  getImport,
-  getMapping,
-  getProfile,
-  getQuality,
-  getWorkflow,
-  persistImport,
-  restartImport,
-  runImport,
-  validateImport
-} from "@/modules/data-import/services/import-service";
-import {
-  getAnalysisRun,
-  getAnalysisHistory,
-  getAnalyticsDashboard,
-  getChurnPredictions,
-  getRecommendations,
-  getSegments,
-  runAnalysis
-} from "@/modules/data-import/services/intelligence-service";
-import {
   nextStep,
   phaseForStep,
   previousStep,
   REVIEW_STEP_ID,
   stepLabel,
-  WORKFLOW_PHASES
+  WORKFLOW_PHASES,
+  type WorkflowStepId
 } from "@/modules/data-import/importPhases";
 import type {
   ExecutionResult,
@@ -104,6 +82,45 @@ const TRANSIENT_STATES = new Set([
 ]);
 
 const LOADING_MIN_DURATION_MS = 2000;
+const RESTART_CONFLICT_TIMEOUT_MS = 120_000;
+const RESTART_CONFLICT_INTERVAL_MS = 2_500;
+
+const PROCESSING_STEP_BY_BUSY: Record<
+  string,
+  WorkflowStepId | "active_step" | "current_step"
+> = {
+  profile: "data_ingestion.file_import_extraction",
+  mapping: "data_ingestion.schema_column_mapping",
+  validation: "data_ingestion.data_validation",
+  quality: "data_engineering.data_quality_assessment",
+  integration: "data_engineering.canonical_data_integration",
+  retry: "current_step",
+  restart: "data_ingestion.file_import_extraction",
+  analysis: "data_intelligence.customer_segmentation",
+  mock: "active_step"
+};
+
+const ETL_STAGE_STEPS: Record<string, WorkflowStepId> = {
+  extracting: "data_ingestion.file_import_extraction",
+  profiling: "data_ingestion.data_profiling",
+  validating: "data_ingestion.data_validation",
+  quality: "data_engineering.data_quality_assessment",
+  transforming: "data_engineering.data_cleaning",
+  loading: "data_engineering.canonical_data_integration"
+};
+
+function processingStepForBusy(
+  busy: string | null,
+  activeStep: string,
+  currentStep: string | undefined
+): string | null {
+  if (!busy) return null;
+  const target = PROCESSING_STEP_BY_BUSY[busy];
+  if (!target) return null;
+  if (target === "active_step") return activeStep;
+  if (target === "current_step") return currentStep ?? null;
+  return target;
+}
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -114,11 +131,38 @@ function errorMessage(error: unknown): string {
   return "Something went wrong while loading the import.";
 }
 
+function qualityAllowsProceed(result: QualityResult | null): boolean {
+  if (!result || result.not_available) return false;
+  if (result.gate && typeof result.gate.can_proceed === "boolean") {
+    return result.gate.can_proceed;
+  }
+  const classification = result.classification;
+  if (classification) {
+    return (
+      (classification.valid ?? 0) +
+        (classification.warning ?? 0) +
+        (classification.duplicate_already_processed ?? 0) >
+      0
+    );
+  }
+  return true;
+}
+
+function qualityReadiness(result: QualityResult | null): boolean {
+  return Boolean(result && !result.not_available && qualityAllowsProceed(result));
+}
+
+function qualityRejectedCount(result: QualityResult | null): number {
+  return result?.classification?.rejected ?? 0;
+}
+
 function extractValidationIssues(error: unknown): ValidationResult | null {
   if (!(error instanceof ApiError) || !Array.isArray(error.detail)) return null;
   const issues: ValidationIssue[] = error.detail
     .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
     .map((item) => ({
+      code: item.code ? String(item.code) : undefined,
+      category: item.category ? String(item.category) : undefined,
       field: String(item.field ?? "mapping"),
       severity: String(item.severity ?? "error"),
       count: Number(item.count ?? 1),
@@ -199,6 +243,41 @@ function formatLabel(key: string): string {
 function phaseTitle(step: string): string {
   const phase = phaseForStep(step);
   return WORKFLOW_PHASES.find((item) => item.id === phase)?.label ?? "Import workflow";
+}
+
+function stepPurpose(stepId: string): string {
+  switch (stepId) {
+    case "data_ingestion.file_import_extraction":
+      return "Imports your selected file, detects its structure, and extracts raw sheets and rows into a staging area so the workflow can inspect the data safely.";
+    case "data_ingestion.data_profiling":
+      return "Analyzes the extracted data to summarize columns, data types, missing values, and structure so you understand the file before mapping.";
+    case "data_ingestion.schema_column_mapping":
+      return "The canonical model is Nextlytics’ standard structure for customer, order, and product data. Mapping your columns to it tells the workflow how to validate, prepare, and load your file consistently.";
+    case "data_ingestion.data_validation":
+      return "Checks the confirmed mapping against the data to catch missing required fields, type mismatches, and structural issues before the data moves forward.";
+    case "data_engineering.data_quality_assessment":
+      return "Measures the validated dataset’s quality across completeness, uniqueness, validity, and consistency, and highlights issues that may affect downstream processing.";
+    case "data_engineering.data_cleaning":
+      return "Applies preparation rules to clean problematic values so the dataset is safer to standardize and integrate.";
+    case "data_engineering.data_normalization_deduplication":
+      return "Standardizes values and removes duplicate records so the dataset is consistent before canonical integration.";
+    case "data_engineering.canonical_data_integration":
+      return "Loads the prepared data into Nextlytics’ canonical tables, making it available for analysis and intelligence features.";
+    case "data_intelligence.customer_segmentation":
+      return "Groups customers into segments based on imported behavior and attributes to support targeted analysis.";
+    case "data_intelligence.churn_prediction":
+      return "Estimates which customers are at risk of churn using the integrated workspace data.";
+    case "data_intelligence.explainable_ai":
+      return "Explains the key factors behind model outputs so predictions and recommendations can be understood and trusted.";
+    case "data_intelligence.ai_recommendations":
+      return "Generates actionable recommendations from the analysis results to guide business decisions.";
+    case "data_intelligence.customer_intelligence_dashboard":
+      return "Presents analysis outputs in a dashboard for reviewing segments, churn risk, and recommendations.";
+    case "review_complete":
+      return "Confirms the workflow results and marks this import as complete once the required steps and analysis are finished.";
+    default:
+      return "Explains the purpose of this workflow step.";
+  }
 }
 
 function reportCounts(report: Record<string, unknown> | null | undefined): Record<string, number> {
@@ -322,26 +401,37 @@ function stageStatus(
   return "Waiting";
 }
 
-export function ImportWorkspace() {
+type ImportWorkspaceProps = {
+  services?: WorkflowServices;
+  allowUnauthenticated?: boolean;
+};
+
+export function ImportWorkspace({
+  services = defaultWorkflowServices,
+  allowUnauthenticated = false
+}: ImportWorkspaceProps = {}) {
   const { workspaceId: routeWorkspaceId, importId } =
     useParams<{ workspaceId: string; importId: string }>();
   const { status, token, selectWorkspace } = useSession();
   const location = useLocation();
   const navigate = useNavigate();
   const workspaceId = routeWorkspaceId ?? "";
-  const hasAuthenticatedWorkspace = status === "ready" && Boolean(token && routeWorkspaceId);
+  const hasAuthenticatedWorkspace =
+    (status === "ready" && Boolean(token && routeWorkspaceId)) || allowUnauthenticated;
   const startWorkflowPlaybackFromState =
     Boolean(location.state) &&
     typeof location.state === "object" &&
     "startWorkflowPlayback" in location.state &&
     (location.state as { startWorkflowPlayback?: unknown }).startWorkflowPlayback === true;
   const startMockPlayback =
+    !allowUnauthenticated &&
     environment.useMockData &&
     new URLSearchParams(location.search).get("playback") === "1";
-  const startWorkflowPlayback = startWorkflowPlaybackFromState || startMockPlayback;
+  const startWorkflowPlayback =
+    allowUnauthenticated || startWorkflowPlaybackFromState || startMockPlayback;
   const [playbackEntryImportId, setPlaybackEntryImportId] = useState<string | null>(() => {
     if (!startWorkflowPlayback || !importId) return null;
-    if (startMockPlayback) {
+    if (startMockPlayback || allowUnauthenticated) {
       sessionStorage.removeItem(`${WORKFLOW_PLAYBACK_STORAGE_PREFIX}${importId}`);
     }
     return importId;
@@ -356,6 +446,7 @@ export function ImportWorkspace() {
   const [validation, setValidation] = useState<ValidationResult | null>(null);
   const [quality, setQuality] = useState<QualityResult | null>(null);
   const [qualityReady, setQualityReady] = useState(false);
+  const [qualityError, setQualityError] = useState<string | null>(null);
   const [execution, setExecution] = useState<ExecutionResult | null>(null);
   const [persistResult, setPersistResult] = useState<PersistResult | null>(null);
   const [workflow, setWorkflow] = useState<WorkflowSummary | null>(null);
@@ -379,6 +470,7 @@ export function ImportWorkspace() {
     tone: "pending" | "complete" | "action";
   } | null>(null);
   const [confirmRestart, setConfirmRestart] = useState(false);
+  const [restarting, setRestarting] = useState(false);
 
   const playbackOptions = useMemo<PlaybackPlanOptions>(() => {
     const columnCount = profile?.columns.length ?? 0;
@@ -403,13 +495,14 @@ export function ImportWorkspace() {
     Boolean(importId && playbackEntryImportId === importId),
     playbackOptions
   );
-  const selectionDuringPlayback = useRef(false);
   const previousPlaybackPhase = useRef(playback.phase);
-  const displayStepId = playback.currentStepId ?? activeStep;
+  const [userSelectedStep, setUserSelectedStep] = useState<string | null>(null);
+  const progressActiveStep = playback.isPlaying ? playback.currentStepId ?? activeStep : activeStep;
+  const displayStepId = userSelectedStep ?? (playback.isPlaying ? playback.currentStepId ?? activeStep : activeStep);
   const isFirstReveal =
-    playback.isPlaying && displayStepId === FIRST_REVEAL_STEP_ID;
+    playback.isPlaying && progressActiveStep === FIRST_REVEAL_STEP_ID;
   const isProfilingReveal =
-    playback.isPlaying && displayStepId === PROFILING_REVEAL_STEP_ID;
+    playback.isPlaying && progressActiveStep === PROFILING_REVEAL_STEP_ID;
 
   const columnsByName = useMemo(
     () => (profile ? indexColumns(profile) : {}),
@@ -422,11 +515,31 @@ export function ImportWorkspace() {
   const currentProcessingState = currentProcessingStep
     ? workflow?.step_states[currentProcessingStep]
     : undefined;
+  const processingExecutionStage = execution?.current_stage
+    ? execution.stages[execution.current_stage]
+    : null;
+  const executionProcessingStepId =
+    processingExecutionStage?.started_at && !processingExecutionStage.finished_at
+      ? ETL_STAGE_STEPS[execution?.current_stage ?? ""] ?? null
+      : null;
+  const pendingProcessingStepId = processingStepForBusy(
+    busy,
+    displayStepId,
+    workflow?.current_step
+  );
+  const backendProcessingStepId =
+    currentProcessingState === "running" ? currentProcessingStep : null;
   const processingStepId = playback.isPlaying
     ? playback.currentStepId ?? null
-    : currentProcessingState === "current" || currentProcessingState === "running"
-      ? currentProcessingStep
-      : null;
+    : executionProcessingStepId ??
+      pendingProcessingStepId ??
+      backendProcessingStepId;
+  const lineFillThroughStepId = playback.isPlaying
+    ? playback.currentStepId ?? workflow?.current_step ?? null
+    : workflow?.current_step ?? null;
+  const playbackCompletedStepIds = playback.isPlaying
+    ? playback.plan.slice(0, playback.index).map((step) => step.id)
+    : null;
   const isDisplayedIngestionStep = displayStepId.startsWith("data_ingestion.");
   const engineeringComplete =
     workflow?.phase_states.data_engineering === "complete";
@@ -448,25 +561,29 @@ export function ImportWorkspace() {
     setLoading(true);
     setError(null);
     setAnalysisError(null);
+    setQualityError(null);
     setNotice(null);
     setBusy("profile");
     const loadStartedAt = Date.now();
     try {
-      const batchResult = await getImport(importId, workspaceId);
+      const batchResult = await services.getImport(importId, workspaceId);
       setBatch(batchResult);
-      selectWorkspace(workspaceId);
+      if (!allowUnauthenticated) selectWorkspace(workspaceId);
 
-      const profileSnapshot = await getProfile(importId, workspaceId);
+      const profileSnapshot = await services.getProfile(importId, workspaceId);
       const nextProfile = profileSnapshot.not_available
-        ? { ...(await computeProfile(importId, workspaceId)), not_available: false }
+        ? { ...(await services.computeProfile(importId, workspaceId)), not_available: false }
         : profileSnapshot;
 
       const [mappingSnapshot, qualityResult, executionResult, workflowResult] =
         await Promise.all([
-          getMapping(importId, workspaceId),
-          getQuality(importId, workspaceId).catch(() => null),
-          getExecution(importId, workspaceId).catch(() => null),
-          getWorkflow(importId, workspaceId)
+          services.getMapping(importId, workspaceId),
+          services.getQuality(importId, workspaceId).catch((caught: unknown) => {
+            setQualityError(errorMessage(caught));
+            return null;
+          }),
+          services.getExecution(importId, workspaceId).catch(() => null),
+          services.getWorkflow(importId, workspaceId)
         ]);
       const nextTabs = buildTabs(nextProfile);
       const savedMapping = mappingSnapshot.mapping ?? {};
@@ -484,7 +601,7 @@ export function ImportWorkspace() {
       );
       setMappingConfirmed(Object.keys(savedMapping).length > 0);
       setQuality(qualityResult);
-      setQualityReady(Boolean(qualityResult && !qualityResult.not_available));
+      setQualityReady(qualityReadiness(qualityResult));
       setExecution(executionResult);
       setPersistResult(restorePersistResult(executionResult));
       setValidation(restoreValidation(executionResult));
@@ -501,7 +618,7 @@ export function ImportWorkspace() {
       setLoading(false);
       setBusy(null);
     }
-  }, [importId, workspaceId, hasAuthenticatedWorkspace, selectWorkspace]);
+  }, [importId, workspaceId, hasAuthenticatedWorkspace, selectWorkspace, allowUnauthenticated]);
 
   useEffect(() => {
     void loadWorkspace();
@@ -517,36 +634,45 @@ export function ImportWorkspace() {
   useEffect(() => {
     if (
       previousPlaybackPhase.current === "playing" &&
-      playback.phase === "done"
+      playback.phase === "done" &&
+      workflow?.current_step
     ) {
-      if (!selectionDuringPlayback.current && workflow?.current_step) {
-        setActiveStep(workflow.current_step);
-      }
-      selectionDuringPlayback.current = false;
+      setActiveStep(workflow.current_step);
+      setUserSelectedStep(null);
     }
     previousPlaybackPhase.current = playback.phase;
   }, [playback.phase, workflow?.current_step]);
 
   function selectWorkflowStep(stepId: string) {
     if (playback.isPlaying) {
-      selectionDuringPlayback.current = true;
-      playback.skip();
+      const stepState = workflow?.step_states[stepId];
+      if (stepState !== "complete") return;
+      setUserSelectedStep(stepId);
+      return;
     }
+    setUserSelectedStep(null);
     setNotice(null);
     setActiveStep(stepId);
   }
 
   const refreshProgress = useCallback(async (moveToCurrentStep = true) => {
     if (!importId || !workspaceId) return null;
-    const [nextExecution, nextBatch, nextWorkflow] = await Promise.all([
-      getExecution(importId, workspaceId),
-      getImport(importId, workspaceId),
-      getWorkflow(importId, workspaceId)
+    const [nextExecution, nextBatch, nextWorkflow, nextQuality] = await Promise.all([
+      services.getExecution(importId, workspaceId),
+      services.getImport(importId, workspaceId),
+      services.getWorkflow(importId, workspaceId),
+      services.getQuality(importId, workspaceId).catch(() => null)
     ]);
     setExecution(nextExecution);
     setBatch(nextBatch);
     setPersistResult(restorePersistResult(nextExecution));
+    setValidation(restoreValidation(nextExecution));
     setWorkflow(nextWorkflow);
+    if (nextQuality) {
+      setQuality(nextQuality);
+      setQualityReady(qualityReadiness(nextQuality));
+      setQualityError(null);
+    }
     if (moveToCurrentStep) setActiveStep(nextWorkflow.current_step);
     return nextWorkflow;
   }, [importId, workspaceId]);
@@ -561,14 +687,16 @@ export function ImportWorkspace() {
     TRANSIENT_STATES.has(executionState) &&
     !currentExecutionStage?.finished_at
   );
+  const shouldPollExecution =
+    executionIsActive || busy === "integration" || busy === "retry";
 
   useEffect(() => {
-    if (!executionIsActive || !importId || !workspaceId) return;
+    if (!shouldPollExecution || !importId || !workspaceId) return;
     const handle = window.setInterval(() => {
-      void getExecution(importId, workspaceId)
+      void services.getExecution(importId, workspaceId)
         .then(async (nextExecution) => {
           setExecution(nextExecution);
-          const nextWorkflow = await getWorkflow(importId, workspaceId);
+          const nextWorkflow = await services.getWorkflow(importId, workspaceId);
           setWorkflow(nextWorkflow);
           if (!TRANSIENT_STATES.has(nextExecution.state)) {
             window.clearInterval(handle);
@@ -577,7 +705,7 @@ export function ImportWorkspace() {
         .catch((caught: unknown) => setError(errorMessage(caught)));
     }, 2500);
     return () => window.clearInterval(handle);
-  }, [executionIsActive, importId, workspaceId]);
+  }, [shouldPollExecution, importId, workspaceId]);
 
   useEffect(() => {
     if (
@@ -588,7 +716,7 @@ export function ImportWorkspace() {
       return;
     }
     const handle = window.setInterval(() => {
-      void getWorkflow(importId ?? "", workspaceId)
+      void services.getWorkflow(importId ?? "", workspaceId)
         .then((nextWorkflow) => {
           setWorkflow(nextWorkflow);
           if (nextWorkflow.analysis_status !== "FEATURE_ENGINEERING") {
@@ -613,7 +741,7 @@ export function ImportWorkspace() {
 
     let active = true;
     setAnalysisError(null);
-    void getAnalysisRun(workspaceId, analysisRunId)
+    void services.getAnalysisRun(workspaceId, analysisRunId)
       .then((run) => {
         if (!active) return;
         setAnalysisRun(run);
@@ -631,10 +759,10 @@ export function ImportWorkspace() {
 
     if (workflow.analysis_status === "COMPLETED") {
       void Promise.all([
-        getSegments(workspaceId, analysisRunId),
-        getChurnPredictions(workspaceId, analysisRunId),
-        getRecommendations(workspaceId, analysisRunId),
-        getAnalyticsDashboard(workspaceId, analysisRunId)
+        services.getSegments(workspaceId, analysisRunId),
+        services.getChurnPredictions(workspaceId, analysisRunId),
+        services.getRecommendations(workspaceId, analysisRunId),
+        services.getAnalyticsDashboard(workspaceId, analysisRunId)
       ])
         .then(([nextSegments, nextPredictions, nextRecommendations, nextDashboard]) => {
           if (!active) return;
@@ -664,7 +792,7 @@ export function ImportWorkspace() {
       return;
     }
     let active = true;
-    void getAnalysisHistory(workspaceId, importId)
+    void services.getAnalysisHistory(workspaceId, importId)
       .then((history) => {
         if (active) setAnalysisHistory(history);
       })
@@ -751,9 +879,19 @@ export function ImportWorkspace() {
 
     setBusy("mapping");
     try {
-      await confirmMapping(importId, workspaceId, buildMappingPayload(draft, tabs));
+      await services.confirmMapping(importId, workspaceId, buildMappingPayload(draft, tabs));
       setMappingConfirmed(true);
-      await refreshProgress(false);
+      setValidation(null);
+      setQuality(null);
+      setQualityReady(false);
+      setPersistResult(null);
+      setAttemptedValidation(false);
+      setAnalysisRun(null);
+      setSegments([]);
+      setPredictions([]);
+      setRecommendations([]);
+      setDashboard(null);
+      await refreshProgress();
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
@@ -775,10 +913,10 @@ export function ImportWorkspace() {
     setBusy("validation");
     try {
       const result = await withMinimumDuration(
-        () => validateImport(importId, workspaceId)
+        () => services.validateImport(importId, workspaceId)
       );
       setValidation(result);
-      await refreshProgress(false);
+      await refreshProgress();
     } catch (caught) {
       const issues = extractValidationIssues(caught);
       if (issues) {
@@ -796,21 +934,46 @@ export function ImportWorkspace() {
   }
 
   async function handleComputeQuality() {
-    if (!hasAuthenticatedWorkspace || !importId || !workspaceId || playback.isPlaying) return;
+    if (
+      !hasAuthenticatedWorkspace ||
+      !importId ||
+      !workspaceId ||
+      !validation?.valid ||
+      playback.isPlaying
+    ) {
+      if (!validation?.valid) {
+        setError("Current validation must pass before quality assessment.");
+      }
+      return;
+    }
     setBusy("quality");
     setError(null);
+    setQualityError(null);
     setNotice(null);
     try {
       const result = await withMinimumDuration(
-        () => computeQuality(importId, workspaceId)
+        () => services.computeQuality(importId, workspaceId)
       );
       setQuality(result);
-      setQualityReady(true);
+      setQualityReady(qualityReadiness(result));
       await refreshProgress();
-      setNotice({
-        message: "Quality assessment saved. Data Engineering is ready.",
-        tone: "complete"
-      });
+      const rejected = qualityRejectedCount(result);
+      setNotice(
+        result.gate?.can_proceed === false
+          ? {
+              message: `Quality assessment saved, but all ${rejected.toLocaleString()} record${rejected === 1 ? "" : "s"} were rejected. Correct the source data and reassess.`,
+              tone: "action"
+            }
+          : rejected > 0
+            ? {
+                message: `Quality assessment saved. ${rejected.toLocaleString()} record${rejected === 1 ? "" : "s"} rejected; eligible records will be integrated.`,
+                tone: "complete"
+              }
+            : {
+                message: "Quality assessment saved. Data Engineering is ready.",
+                tone: "complete"
+              }
+      );
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
@@ -824,6 +987,7 @@ export function ImportWorkspace() {
       !importId ||
       !workspaceId ||
       !validation?.valid ||
+      !qualityReady ||
       playback.isPlaying
     ) return;
     setBusy("integration");
@@ -831,7 +995,7 @@ export function ImportWorkspace() {
     setNotice(null);
     try {
       const result = await withMinimumDuration(
-        () => persistImport(importId, workspaceId)
+        () => services.persistImport(importId, workspaceId)
       );
       setPersistResult(result);
       const nextWorkflow = await refreshProgress();
@@ -857,9 +1021,9 @@ export function ImportWorkspace() {
     setError(null);
     setNotice(null);
     try {
-      const result = await runImport(importId, workspaceId);
+      const result = await services.runImport(importId, workspaceId);
       setExecution(result);
-      const nextWorkflow = await getWorkflow(importId, workspaceId);
+      const nextWorkflow = await services.getWorkflow(importId, workspaceId);
       setWorkflow(nextWorkflow);
       setActiveStep(nextWorkflow.current_step);
       setNotice({
@@ -881,40 +1045,50 @@ export function ImportWorkspace() {
 
   const handleRestartWorkflow = useCallback(async () => {
     if (!hasAuthenticatedWorkspace || !importId || !workspaceId) return;
-    if (busy === "restart") return;
+    if (restarting) return;
     if (playback.isPlaying) playback.skip();
     sessionStorage.removeItem(`${WORKFLOW_PLAYBACK_STORAGE_PREFIX}${importId}`);
     setPlaybackEntryImportId(null);
     setReferenceDate("");
     setInactivityDays("90");
     setSegmentCount("");
-    selectionDuringPlayback.current = false;
-    setBusy("restart");
+    setRestarting(true);
     setError(null);
     setAnalysisError(null);
     setNotice(null);
+    setConfirmRestart(false);
     try {
-      await restartImport(importId, workspaceId);
+      const deadline = Date.now() + RESTART_CONFLICT_TIMEOUT_MS;
+      for (;;) {
+        try {
+          await services.restartImport(importId, workspaceId);
+          break;
+        } catch (caught) {
+          const conflict = caught instanceof ApiError && caught.status === 409;
+          if (!conflict || Date.now() >= deadline) throw caught;
+          setNotice({
+            message: "Waiting for the current import run to finish…",
+            tone: "pending"
+          });
+          await new Promise((resolve) =>
+            window.setTimeout(resolve, RESTART_CONFLICT_INTERVAL_MS)
+          );
+        }
+      }
       await loadWorkspace();
       playback.reset();
       setPlaybackEntryImportId(importId);
-      setNotice({
-        message: "Workflow restarted from the beginning. Review the current step.",
-        tone: "pending"
-      });
     } catch (caught) {
       setError(errorMessage(caught));
-      await refreshProgress(false).catch(() => undefined);
     } finally {
-      setBusy(null);
+      setRestarting(false);
     }
   }, [
     hasAuthenticatedWorkspace,
     importId,
     workspaceId,
-    busy,
-    playback.isPlaying,
-    playback.reset,
+    restarting,
+    playback,
     loadWorkspace,
     refreshProgress
   ]);
@@ -939,9 +1113,9 @@ export function ImportWorkspace() {
     };
     try {
       await withMinimumDuration(
-        () => runAnalysis(workspaceId, request)
+        () => services.runAnalysis(workspaceId, request)
       );
-      const nextWorkflow = await getWorkflow(importId, workspaceId);
+      const nextWorkflow = await services.getWorkflow(importId, workspaceId);
       setWorkflow(nextWorkflow);
       setActiveStep(nextWorkflow.current_step);
       setNotice({
@@ -951,7 +1125,7 @@ export function ImportWorkspace() {
     } catch (caught) {
       setAnalysisError(errorMessage(caught));
       try {
-        const nextWorkflow = await getWorkflow(importId, workspaceId);
+        const nextWorkflow = await services.getWorkflow(importId, workspaceId);
         setWorkflow(nextWorkflow);
         setActiveStep(nextWorkflow.current_step);
       } catch (refreshError) {
@@ -974,7 +1148,7 @@ export function ImportWorkspace() {
     setError(null);
     setNotice(null);
     try {
-      const result = await completeWorkflow(
+      const result = await services.completeWorkflow(
         importId,
         workspaceId,
         workflow.analysis_run_id
@@ -992,56 +1166,57 @@ export function ImportWorkspace() {
     }
   }
 
+  const hasQualityReport = Boolean(quality && !quality.not_available);
+
   const blockReason = useMemo(() => {
     if (!workflow || loading) {
-      return error ? null : "Workflow status is still loading.";
+      return error ? null : "Workflow loading";
     }
     if (!hasAuthenticatedWorkspace) return "Sign in to continue this workflow.";
     if (
       execution?.state === "FAILED" &&
-      (activeStep === "data_ingestion.file_import_extraction" ||
-        activeStep === "data_ingestion.data_profiling")
+      (displayStepId === "data_ingestion.file_import_extraction" ||
+        displayStepId === "data_ingestion.data_profiling")
     ) {
       return null;
     }
-    if (activeStep === REVIEW_STEP_ID) {
+    if (displayStepId === REVIEW_STEP_ID) {
       return analysisComplete ? null : "Complete the intelligence analysis before reviewing.";
     }
 
-    const stepState = workflow.step_states[activeStep];
+    const stepState = workflow.step_states[displayStepId];
     if (stepState === "upcoming" || stepState === "blocked") {
       return "Complete the previous required step before continuing.";
     }
-    if (activeStep === "data_ingestion.schema_column_mapping") {
-      return !mappingConfirmed && clientErrors.length
-        ? clientErrors.join(" ")
-        : null;
+    if (displayStepId === "data_ingestion.schema_column_mapping") {
+      if (mappingConfirmed) return null;
+      return clientErrors.length ? clientErrors[0] : null;
     }
-    if (activeStep === "data_ingestion.data_validation") {
+    if (displayStepId === "data_ingestion.data_validation") {
       return mappingConfirmed ? null : "Confirm the schema mapping before validating.";
     }
-    if (activeStep === "data_engineering.data_quality_assessment") {
+    if (displayStepId === "data_engineering.data_quality_assessment") {
       return validation?.valid ? null : "Current validation must pass before quality assessment.";
     }
     if (
-      activeStep === "data_engineering.data_cleaning" ||
-      activeStep === "data_engineering.data_normalization_deduplication" ||
-      activeStep === "data_engineering.canonical_data_integration"
+      displayStepId === "data_engineering.data_cleaning" ||
+      displayStepId === "data_engineering.data_normalization_deduplication" ||
+      displayStepId === "data_engineering.canonical_data_integration"
     ) {
-      return qualityReady ? null : "A current successful quality assessment is required before integration.";
+      if (qualityReady) return null;
+      return hasQualityReport
+        ? "No eligible records remain after quality assessment; correct the source and reassess."
+        : "A current successful quality assessment is required before integration.";
     }
-    if (activeStep.startsWith("data_intelligence.")) {
-      if (
-        activeStep === "data_intelligence.customer_segmentation" &&
-        workflow.analysis_status === "FEATURE_ENGINEERING"
-      ) {
+    if (displayStepId.startsWith("data_intelligence.")) {
+      if (workflow.analysis_status === "FEATURE_ENGINEERING") {
         return "The combined workspace analysis is still running.";
       }
       return engineeringComplete
         ? null
         : "Complete quality assessment and canonical integration before intelligence analysis.";
     }
-    const next = nextStep(activeStep);
+    const next = nextStep(displayStepId);
     if (next && next !== REVIEW_STEP_ID) {
       const nextState = workflow.step_states[next];
       if (nextState === "upcoming" || nextState === "blocked") {
@@ -1054,15 +1229,67 @@ export function ImportWorkspace() {
     loading,
     error,
     hasAuthenticatedWorkspace,
-    activeStep,
+    displayStepId,
     analysisComplete,
     execution?.state,
     mappingConfirmed,
     clientErrors,
     validation,
+    quality,
     qualityReady,
+    hasQualityReport,
     engineeringComplete
   ]);
+
+  function actionPromptForStep(stepId: string): string | null {
+    if (!workflow || loading) return null;
+    const stepState = workflow.step_states[stepId];
+    if (
+      stepState === "complete" ||
+      stepState === "running" ||
+      stepState === "failed" ||
+      stepState === "needs_attention" ||
+      stepState === "blocked" ||
+      stepId === processingStepId
+    ) {
+      return null;
+    }
+    if (stepId === "data_ingestion.schema_column_mapping") {
+      return mappingConfirmed
+        ? null
+        : "Review the suggested mapping and confirm it to continue.";
+    }
+    if (stepId === "data_ingestion.data_validation") {
+      return "Run data validation to continue.";
+    }
+    if (stepId === "data_engineering.data_quality_assessment") {
+      return "Generate the quality report to continue.";
+    }
+    if (
+      stepId === "data_engineering.data_cleaning" ||
+      stepId === "data_engineering.data_normalization_deduplication" ||
+      stepId === "data_engineering.canonical_data_integration"
+    ) {
+      return engineeringComplete
+        ? null
+        : "Prepare and integrate the dataset to continue.";
+    }
+    if (stepId.startsWith("data_intelligence.")) {
+      return analysisComplete ? null : "Run the intelligence analysis to continue.";
+    }
+    return null;
+  }
+
+  const actionPrompt = actionPromptForStep(displayStepId);
+  const workflowActionStepId =
+    workflow?.current_step &&
+    !playback.isPlaying &&
+    actionPromptForStep(workflow.current_step)
+      ? workflow.current_step
+      : null;
+  const workflowActionPrompt = workflowActionStepId
+    ? actionPromptForStep(workflowActionStepId)
+    : null;
 
   const canContinue = Boolean(
     workflow &&
@@ -1070,11 +1297,11 @@ export function ImportWorkspace() {
     !busy &&
     !playback.isPlaying &&
     !blockReason &&
-    (activeStep !== "data_ingestion.schema_column_mapping" ||
+    (displayStepId !== "data_ingestion.schema_column_mapping" ||
       mappingConfirmed ||
       clientErrors.length === 0)
   );
-  const hasPrevious = Boolean(previousStep(activeStep));
+  const hasPrevious = Boolean(previousStep(displayStepId));
 
   async function handleContinue() {
     if (!workflow || busy || playback.isPlaying) return;
@@ -1099,7 +1326,7 @@ export function ImportWorkspace() {
         }
         break;
       case "data_engineering.data_quality_assessment":
-        if (workflow.step_states[activeStep] !== "complete" && !qualityReady) {
+        if (workflow.step_states[activeStep] !== "complete" && !hasQualityReport) {
           if (execution?.state === "FAILED") void handleRetryImport();
           else void handleComputeQuality();
           return;
@@ -1133,7 +1360,7 @@ export function ImportWorkspace() {
         break;
     }
 
-    if (environment.useMockData && activeStep === workflow.current_step) {
+    if (!allowUnauthenticated && environment.useMockData && activeStep === workflow.current_step) {
       const upcoming = nextStep(activeStep);
       const upcomingState = upcoming ? workflow.step_states[upcoming] : undefined;
       if (upcoming && (upcomingState === "upcoming" || upcomingState === "blocked")) {
@@ -1169,35 +1396,35 @@ export function ImportWorkspace() {
   }
 
   const continueLabel = execution?.state === "FAILED" &&
-    (activeStep === "data_ingestion.file_import_extraction" ||
-      activeStep === "data_ingestion.data_profiling" ||
-      activeStep === "data_engineering.data_quality_assessment" ||
-      activeStep === "data_engineering.data_cleaning" ||
-      activeStep === "data_engineering.data_normalization_deduplication" ||
-      activeStep === "data_engineering.canonical_data_integration")
+    (displayStepId === "data_ingestion.file_import_extraction" ||
+      displayStepId === "data_ingestion.data_profiling" ||
+      displayStepId === "data_engineering.data_quality_assessment" ||
+      displayStepId === "data_engineering.data_cleaning" ||
+      displayStepId === "data_engineering.data_normalization_deduplication" ||
+      displayStepId === "data_engineering.canonical_data_integration")
     ? "Retry Import Stages"
     : execution?.state === "PENDING" &&
-      (activeStep === "data_ingestion.file_import_extraction" ||
-        activeStep === "data_ingestion.data_profiling")
+      (displayStepId === "data_ingestion.file_import_extraction" ||
+        displayStepId === "data_ingestion.data_profiling")
       ? "Start Import"
-    : activeStep === REVIEW_STEP_ID
+    : displayStepId === REVIEW_STEP_ID
     ? workflow?.workflow_status === "COMPLETED" ? "Return to Imports" : "Complete Workflow"
-    : activeStep === "data_ingestion.schema_column_mapping" && !mappingConfirmed
+    : displayStepId === "data_ingestion.schema_column_mapping" && !mappingConfirmed
       ? "Confirm Mapping"
-      : activeStep === "data_ingestion.data_validation" &&
-        workflow?.step_states[activeStep] !== "complete"
+      : displayStepId === "data_ingestion.data_validation" &&
+        workflow?.step_states[displayStepId] !== "complete"
         ? "Validate Data"
-        : activeStep === "data_engineering.data_quality_assessment" &&
-          workflow?.step_states[activeStep] !== "complete"
+        : displayStepId === "data_engineering.data_quality_assessment" &&
+          workflow?.step_states[displayStepId] !== "complete"
           ? "Generate Quality Report"
-          : (activeStep === "data_engineering.data_cleaning" ||
-              activeStep === "data_engineering.canonical_data_integration") &&
+          : (displayStepId === "data_engineering.data_cleaning" ||
+              displayStepId === "data_engineering.canonical_data_integration") &&
             !engineeringComplete
             ? "Prepare & Integrate Data"
-            : activeStep === "data_intelligence.customer_segmentation" &&
+            : displayStepId === "data_intelligence.customer_segmentation" &&
               !analysisComplete
               ? "Run Intelligence Analysis"
-              : "Continue";
+              : "Next";
 
   function renderActiveStep(stepId: string = activeStep) {
     if (!workflow) return null;
@@ -1403,9 +1630,12 @@ export function ImportWorkspace() {
         <ValidationPanel
           validation={validation}
           clientErrors={attemptedValidation ? clientErrors : []}
-          busy={busy === "validation"}
-          disabled={busy !== null || playback.isPlaying || !mappingConfirmed || !hasAuthenticatedWorkspace}
-          onValidate={() => void handleValidateData()}
+          profile={profile}
+          mappedFieldCount={Object.values(draft).reduce(
+            (total, mapping) => total + Object.values(mapping).filter(Boolean).length,
+            0
+          )}
+          mappingConfirmed={mappingConfirmed}
         />
       );
     }
@@ -1414,7 +1644,9 @@ export function ImportWorkspace() {
       return (
         <QualityPanel
           quality={quality}
+          profile={profile}
           busy={busy === "quality"}
+          error={qualityError}
           disabled={busy !== null || playback.isPlaying || !validation?.valid || !hasAuthenticatedWorkspace}
           onCompute={() =>
             void (execution?.state === "FAILED"
@@ -1504,6 +1736,7 @@ export function ImportWorkspace() {
             busy={busy === "analysis" || workflow.analysis_status === "FEATURE_ENGINEERING"}
             readOnly={playback.isPlaying}
             runError={workflow.analysis_error ?? analysisError}
+            getExplanation={services.getPredictionExplanation}
           />
         </>
       );
@@ -1597,48 +1830,51 @@ export function ImportWorkspace() {
           <header className="import-workspace-header workflow-page-header">
             <div>
               <h1>{batch?.name ?? "Import workspace"}</h1>
-              <div className="workflow-context">
-                <span>Workspace {workspaceId}</span>
-                <span>{workflow?.source_file?.mime_type ?? "File format unavailable"}</span>
-                <span>{fileSizeLabel(workflow?.source_file?.size_bytes)}</span>
-              </div>
-            </div>
-            <div className="execution-badge workflow-status-badge" aria-live="polite">
-              <span>Workflow</span>
-              <strong>{workflow?.workflow_status?.replaceAll("_", " ") ?? "Loading"}</strong>
-              {workflow?.etl_current_stage ? <small>Stage: {workflow.etl_current_stage}</small> : null}
             </div>
           </header>
 
           {workflow ? (
             <WorkflowProgress
               workflow={workflow}
-              activeStep={displayStepId}
+              activeStep={progressActiveStep}
               processingStepId={processingStepId}
+              lineFillThroughStepId={lineFillThroughStepId}
               navigationDisabled={isFirstReveal}
-              hideSubsteps={loading}
+              hideSubsteps={loading || restarting}
               onSelectStep={selectWorkflowStep}
             />
           ) : null}
 
-          {loading ? (
-            <p className="import-workflow-loading" role="status">
-              <span>Loading workflow evidence</span>
-              <span className="import-workflow-loading-dots" aria-hidden="true">
-                <span className="import-workflow-loading-dot" />
-                <span className="import-workflow-loading-dot" />
-                <span className="import-workflow-loading-dot" />
-              </span>
-            </p>
+          {loading && !restarting ? (
+            <LoadingMessage label="Loading workflow evidence" />
+          ) : restarting ? (
+            <LoadingMessage label="Restarting your workflow" />
           ) : null}
 
-          {!loading && workflow ? (
+          {!loading && !restarting && workflow ? (
             <section className="workflow-active-step" aria-live="polite">
               <div
                 key={displayStepId}
                 className={`workflow-step-content${isDisplayedIngestionStep ? " workflow-step-content--ingestion" : ""}${isFirstReveal ? " workflow-step-content--reveal" : ""}${isProfilingReveal ? " workflow-step-content--reveal-rows" : ""}`}
                 data-step-state={displayStepState}
               >
+                <div className="workflow-step-help">
+                  <button
+                    type="button"
+                    className="workflow-step-help-trigger"
+                    aria-label={`About ${stepLabel(displayStepId)}`}
+                    aria-describedby={`step-help-${displayStepId.replaceAll(/[^a-zA-Z0-9_-]/g, "-")}`}
+                  >
+                    ?
+                  </button>
+                  <div
+                    className="workflow-step-help-popup"
+                    role="tooltip"
+                    id={`step-help-${displayStepId.replaceAll(/[^a-zA-Z0-9_-]/g, "-")}`}
+                  >
+                    {stepPurpose(displayStepId)}
+                  </div>
+                </div>
                 <div className="workflow-active-heading">
                   <p className="eyebrow">{phaseTitle(displayStepId)}</p>
                   <h2>{stepLabel(displayStepId)}</h2>
@@ -1655,13 +1891,20 @@ export function ImportWorkspace() {
           <ContinueBar
             activeStep={displayStepId}
             stepState={displayStepState}
-            busy={busy !== null || playback.isPlaying}
-            blockedReason={blockReason}
+            busy={busy !== null || playback.isPlaying || restarting}
+            blockedReason={blockReason ?? actionPrompt}
             systemError={execution?.error ?? workflow?.analysis_error ?? null}
             statusNotice={notice}
             canContinue={canContinue}
             hasPrevious={hasPrevious}
             continueLabel={continueLabel}
+            playbackActive={playback.isPlaying}
+            onSkipPlayback={playback.skip}
+            processingStepId={processingStepId}
+            completedStepIds={playbackCompletedStepIds}
+            actionStepId={workflowActionStepId}
+            actionStepDetail={workflowActionPrompt}
+            restarting={restarting || loading}
             workflow={workflow}
             etlFailed={
               execution?.state === "FAILED" || workflow?.etl_state === "FAILED"

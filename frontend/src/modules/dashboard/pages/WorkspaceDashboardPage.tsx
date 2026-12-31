@@ -4,8 +4,10 @@ import {
   getWorkspaceDashboardSummary,
   type WorkspaceDashboardSummary
 } from "@/modules/dashboard/services/workspace-dashboard-service";
+import { LoadingMessage } from "@/shared/components/feedback/LoadingMessage";
 import { useSession } from "@/shared/session/SessionContext";
 import { apiClient } from "@/shared/services/api-client";
+import { DEMO_WORKSPACE_ID, DEMO_WORKSPACE_NAME, DEMO_STATS } from "@/modules/demo/demoData";
 
 type Workspace = {
   id: string;
@@ -17,10 +19,22 @@ type WorkspaceSummaryState = {
   error?: string;
 };
 
+const DEMO_WORKSPACE: Workspace = { id: DEMO_WORKSPACE_ID, name: DEMO_WORKSPACE_NAME };
+
 export function WorkspaceDashboardPage() {
   const { workspaceId, selectWorkspace } = useSession();
-  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  const [summaries, setSummaries] = useState<Record<string, WorkspaceSummaryState>>({});
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([DEMO_WORKSPACE]);
+  const [summaries, setSummaries] = useState<Record<string, WorkspaceSummaryState>>({
+    [DEMO_WORKSPACE_ID]: {
+      summary: {
+        total_customers: DEMO_STATS.totalCustomers,
+        total_orders: DEMO_STATS.totalOrders,
+        total_revenue: DEMO_STATS.totalRevenue,
+        average_order_value: DEMO_STATS.avgOrderValue,
+        at_risk_customers: DEMO_STATS.atRiskCustomers,
+      },
+    },
+  });
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -32,10 +46,13 @@ export function WorkspaceDashboardPage() {
       try {
         const result = await apiClient.get<Workspace[]>("/workspaces");
         if (!active) return;
-        setWorkspaces(result);
+        const merged = [DEMO_WORKSPACE, ...result.filter((w) => w.id !== DEMO_WORKSPACE_ID)];
+        setWorkspaces(merged);
 
         const summaryEntries = await Promise.all(
-          result.map(async (workspace) => {
+          result
+            .filter((w) => w.id !== DEMO_WORKSPACE_ID)
+            .map(async (workspace) => {
             try {
               const summary = await getWorkspaceDashboardSummary(workspace.id);
               return [workspace.id, { summary }] as const;
@@ -51,10 +68,26 @@ export function WorkspaceDashboardPage() {
             }
           })
         );
-        if (active) setSummaries(Object.fromEntries(summaryEntries));
-      } catch (caught) {
         if (active) {
-          setError(caught instanceof Error ? caught.message : "Could not load your workspaces.");
+          setSummaries((prev) => ({
+            ...prev,
+            ...Object.fromEntries(summaryEntries),
+            [DEMO_WORKSPACE_ID]: prev[DEMO_WORKSPACE_ID] ?? {
+              summary: {
+                total_customers: DEMO_STATS.totalCustomers,
+                total_orders: DEMO_STATS.totalOrders,
+                total_revenue: DEMO_STATS.totalRevenue,
+                average_order_value: DEMO_STATS.avgOrderValue,
+                at_risk_customers: DEMO_STATS.atRiskCustomers,
+              },
+            },
+          }));
+        }
+      } catch {
+        if (active) {
+          // Keep demo workspace visible even when backend is unavailable.
+          setWorkspaces([DEMO_WORKSPACE]);
+          setError(null);
         }
       } finally {
         if (active) setLoading(false);
@@ -97,7 +130,7 @@ export function WorkspaceDashboardPage() {
       </label>
 
       {loading ? (
-        <p className="workspace-dashboard-message" role="status">Loading workspaces…</p>
+        <LoadingMessage label="Loading workspaces" />
       ) : error ? (
         <p className="workspace-dashboard-message workspace-dashboard-error" role="alert">
           {error}

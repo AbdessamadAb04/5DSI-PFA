@@ -154,7 +154,14 @@ def load_canonical(
     if not order_key or not order_date:
         raise ValueError("order_external_id and order_date must be mapped")
 
-    counts = {"customers": 0, "orders": 0, "order_items": 0, "products": 0}
+    counts = {
+        "customers": 0,
+        "orders": 0,
+        "order_items": 0,
+        "products": 0,
+        "orders_skipped": 0,
+        "order_items_skipped": 0,
+    }
     try:
         identity_columns = [name for name in (customer_key, order_customer_key) if name]
         customer_source = frame.select(
@@ -191,8 +198,10 @@ def load_canonical(
             external_id = _text(row["external_id"])
             customer_external = _text(row["customer_external_id"])
             if not external_id or not customer_external:
+                counts["orders_skipped"] += 1
                 continue
             if customer_external not in customer_by_key:
+                counts["orders_skipped"] += 1
                 continue
             if any(order["external_id"] == external_id for order in order_rows):
                 continue
@@ -278,10 +287,12 @@ def load_canonical(
                 order_external = _text(row.get(order_key))
                 product_external = _text(row.get(product_key))
                 if not order_external or not product_external:
+                    counts["order_items_skipped"] += 1
                     continue
                 order_id = order_by_key.get(order_external)
                 product_id = product_by_key.get(product_external)
                 if not order_id or not product_id:
+                    counts["order_items_skipped"] += 1
                     continue
                 quantity = (
                     _integer(row[quantity_column])

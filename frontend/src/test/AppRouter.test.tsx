@@ -160,8 +160,8 @@ describe("AppRouter", () => {
     expect(screen.getByRole("heading", { name: "Your Workspaces" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Research workspace" })).toBeTruthy();
     expect(screen.getByText("Current")).toBeTruthy();
-    expect(screen.getByText("2 workspaces")).toBeTruthy();
-    expect(screen.getAllByText("Free plan")).toHaveLength(2);
+    expect(screen.getByText("3 workspaces")).toBeTruthy();
+    expect(screen.getAllByText("Free plan")).toHaveLength(3);
     expect(screen.getByText("3 customers · 2 orders")).toBeTruthy();
     expect(screen.getByText("0 customers · 0 orders")).toBeTruthy();
     expect(screen.getByRole("searchbox", { name: "Search workspaces" })).toBeTruthy();
@@ -179,7 +179,7 @@ describe("AppRouter", () => {
     });
     expect(screen.getByRole("heading", { name: "Research workspace" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "My workspace" })).toBeNull();
-    expect(screen.getByText("1 of 2 workspaces")).toBeTruthy();
+    expect(screen.getByText("1 of 3 workspaces")).toBeTruthy();
     fireEvent.click(screen.getByRole("link", { name: "Open workspace Research workspace" }));
 
     const workspaceTitle = await screen.findByRole("heading", { name: "Research workspace" });

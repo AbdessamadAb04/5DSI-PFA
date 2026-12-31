@@ -1,0 +1,53 @@
+﻿Order_ID,Customer_ID,Customer_Name,Customer_Email,Transaction_Date,Channel,Product_SKU,Product_Name,Product_Category,Quantity,Unit_Price_USD,Discount_Applied_USD,Total_Amount_USD,Payment_Method
+ORD-9101,CUST-1001,Sarah Mitchell,sarah.mitchell@email.com,2025-01-12,Shopify_Online,OIL-LAV-30,Organic Lavender Oil 30ml,Essential Oils,2,18.00,0.00,36.00,Shop Pay
+POS-4012,CUST-1002,James Anderson,james.anderson@email.com,2025-01-18,POS_Downtown,SUP-BLK-500,Cold-Pressed Black Seed Oil 500ml,Supplements,1,38.50,0.00,38.50,Cash
+ORD-9102,CUST-1003,Emily Carter,emily.carter@email.com,2025-01-25,Shopify_Online,OIL-PEP-30,Organic Peppermint Oil 30ml,Essential Oils,3,16.00,5.00,43.00,Credit Card
+POS-4013,CUST-1004,Michael Brown,,2025-02-03,POS_Suburbs,OIL-ARG-250,Cold-Pressed Argan Oil 250ml,Essential Oils,1,45.00,0.00,45.00,Cash
+ORD-9103,CUST-1005,Olivia Wilson,olivia.wilson@email.com,2025-02-11,Shopify_Online,SKN-SLV-100,Herbal Salve 100g,Skincare,2,22.00,0.00,44.00,Apple Pay
+POS-4014,CUST-1006,Daniel Thomas,daniel.thomas@email.com,2025-02-19,POS_Downtown,SUP-BLK-500,Cold-Pressed Black Seed Oil 500ml,Supplements,2,38.50,5.00,72.00,Credit Card
+ORD-9104,CUST-1001,Sarah Mitchell,sarah.mitchell@email.com,2025-03-08,Shopify_Online,OIL-LAV-30,Organic Lavender Oil 30ml,Essential Oils,1,18.00,0.00,18.00,Shop Pay
+POS-4015,CUST-1002,James Anderson,james.anderson@email.com,2025-03-15,POS_Downtown,OIL-ARG-250,Cold-Pressed Argan Oil 250ml,Essential Oils,2,45.00,10.00,80.00,Cash
+ORD-9105,CUST-1007,Sophia Martinez,sophia.martinez@email.com,2025-03-22,Shopify_Online,SUP-HRB-060,Herbal Immune Support 60 Capsules,Supplements,2,29.00,0.00,58.00,Credit Card
+POS-4016,CUST-1008,William Davis,,2025-04-02,POS_Suburbs,SKN-SLV-100,Herbal Salve 100g,Skincare,1,22.00,0.00,22.00,Cash
+ORD-9106,CUST-1003,Emily Carter,emily.carter@email.com,2025-04-14,Shopify_Online,OIL-PEP-30,Organic Peppermint Oil 30ml,Essential Oils,2,16.00,0.00,32.00,Apple Pay
+POS-4017,CUST-1004,Michael Brown,,2025-04-21,POS_Downtown,SUP-BLK-500,Cold-Pressed Black Seed Oil 500ml,Supplements,1,38.50,0.00,38.50,Cash
+ORD-9107,CUST-1005,Olivia Wilson,olivia.wilson@email.com,2025-05-05,Shopify_Online,SKN-BOT-050,Botanical Face Serum 50ml,Skincare,2,34.00,5.00,63.00,Shop Pay
+POS-4018,CUST-1006,Daniel Thomas,daniel.thomas@email.com,2025-05-17,POS_Downtown,SUP-BLK-500,Cold-Pressed Black Seed Oil 500ml,Supplements,1,38.50,0.00,38.50,Cash
+ORD-9108,CUST-1001,Sarah Mitchell,sarah.mitchell@email.com,2025-06-09,Shopify_Online,OIL-LAV-30,Organic Lavender Oil 30ml,Essential Oils,2,18.00,3.00,33.00,Credit Card
+POS-4019,CUST-1002,James Anderson,james.anderson@email.com,2025-06-18,POS_Downtown,OIL-ARG-250,Cold-Pressed Argan Oil 250ml,Essential Oils,1,45.00,0.00,45.00,Cash
+ORD-9109,CUST-1007,Sophia Martinez,sophia.martinez@email.com,2025-07-12,Shopify_Online,SUP-HRB-060,Herbal Immune Support 60 Capsules,Supplements,1,29.00,0.00,29.00,Apple Pay
+POS-4020,CUST-1008,William Davis,,2025-07-20,POS_Suburbs,OIL-PEP-30,Organic Peppermint Oil 30ml,Essential Oils,2,16.00,0.00,32.00,Cash
+ORD-9110,CUST-1009,Ava Robinson,ava.robinson@email.com,2025-08-03,Shopify_Online,SKN-BOT-050,Botanical Face Serum 50ml,Skincare,1,34.00,0.00,34.00,Shop Pay
+POS-4021,CUST-1010,Ethan Walker,,2025-08-15,POS_Downtown,SUP-BLK-500,Cold-Pressed Black Seed Oil 500ml,Supplements,1,38.50,0.00,38.50,Cash
+ORD-9111,CUST-1003,Emily Carter,emily.carter@email.com,2025-09-05,Shopify_Online,OIL-PEP-30,Organic Peppermint Oil 30ml,Essential Oils,1,16.00,0.00,16.00,Credit Card
+POS-4022,CUST-1011,Isabella Moore,isabella.moore@email.com,2025-09-17,POS_Suburbs,OIL-ARG-250,Cold-Pressed Argan Oil 250ml,Essential Oils,2,45.00,5.00,85.00,Cash
+ORD-9112,CUST-1012,Lucas Taylor,lucas.taylor@email.com,2025-10-04,Shopify_Online,SUP-HRB-060,Herbal Immune Support 60 Capsules,Supplements,2,29.00,0.00,58.00,Apple Pay
+POS-4023,CUST-1013,Mia Johnson,,2025-10-19,POS_Downtown,SKN-SLV-100,Herbal Salve 100g,Skincare,3,22.00,5.00,61.00,Cash
+ORD-9113,CUST-1005,Olivia Wilson,olivia.wilson@email.com,2025-11-08,Shopify_Online,SKN-BOT-050,Botanical Face Serum 50ml,Skincare,1,34.00,0.00,34.00,Shop Pay
+POS-4024,CUST-1014,Noah Harris,noah.harris@email.com,2025-11-22,POS_Suburbs,OIL-LAV-30,Organic Lavender Oil 30ml,Essential Oils,2,18.00,0.00,36.00,Credit Card
+ORD-9114,CUST-1001,Sarah Mitchell,sarah.mitchell@email.com,2025-12-03,Shopify_Online,OIL-LAV-30,Organic Lavender Oil 30ml,Essential Oils,2,18.00,0.00,36.00,Shop Pay
+POS-4025,CUST-1002,James Anderson,james.anderson@email.com,2025-12-14,POS_Downtown,SUP-BLK-500,Cold-Pressed Black Seed Oil 500ml,Supplements,1,38.50,0.00,38.50,Cash
+ORD-9115,CUST-1015,Charlotte Clark,charlotte.clark@email.com,2026-01-09,Shopify_Online,OIL-PEP-30,Organic Peppermint Oil 30ml,Essential Oils,2,16.00,0.00,32.00,Credit Card
+POS-4026,CUST-1016,Benjamin Lewis,,2026-01-21,POS_Suburbs,SKN-SLV-100,Herbal Salve 100g,Skincare,2,22.00,0.00,44.00,Cash
+ORD-9116,CUST-1007,Sophia Martinez,sophia.martinez@email.com,2026-02-06,Shopify_Online,SUP-HRB-060,Herbal Immune Support 60 Capsules,Supplements,2,29.00,5.00,53.00,Apple Pay
+POS-4027,CUST-1017,Amelia Lee,amelia.lee@email.com,2026-02-18,POS_Downtown,OIL-ARG-250,Cold-Pressed Argan Oil 250ml,Essential Oils,1,45.00,0.00,45.00,Cash
+ORD-9117,CUST-1009,Ava Robinson,ava.robinson@email.com,2026-03-04,Shopify_Online,SKN-BOT-050,Botanical Face Serum 50ml,Skincare,2,34.00,5.00,63.00,Shop Pay
+POS-4028,CUST-1018,Henry Young,,2026-03-16,POS_Suburbs,SUP-BLK-500,Cold-Pressed Black Seed Oil 500ml,Supplements,1,38.50,0.00,38.50,Cash
+ORD-9118,CUST-1003,Emily Carter,emily.carter@email.com,2026-04-02,Shopify_Online,OIL-LAV-30,Organic Lavender Oil 30ml,Essential Oils,3,18.00,5.00,49.00,Apple Pay
+POS-4029,CUST-1019,Evelyn Hall,evelyn.hall@email.com,2026-04-19,POS_Downtown,SKN-SLV-100,Herbal Salve 100g,Skincare,2,22.00,0.00,44.00,Cash
+ORD-9119,CUST-1012,Lucas Taylor,lucas.taylor@email.com,2026-05-07,Shopify_Online,SUP-HRB-060,Herbal Immune Support 60 Capsules,Supplements,1,29.00,0.00,29.00,Credit Card
+POS-4030,CUST-1020,Jack King,,2026-05-21,POS_Suburbs,OIL-PEP-30,Organic Peppermint Oil 30ml,Essential Oils,2,16.00,0.00,32.00,Cash
+ORD-9120,CUST-1005,Olivia Wilson,olivia.wilson@email.com,2026-06-11,Shopify_Online,SKN-BOT-050,Botanical Face Serum 50ml,Skincare,1,34.00,0.00,34.00,Shop Pay
+POS-4031,CUST-1021,Harper Scott,harper.scott@email.com,2026-06-24,POS_Downtown,OIL-ARG-250,Cold-Pressed Argan Oil 250ml,Essential Oils,2,45.00,10.00,80.00,Credit Card
+ORD-9121,CUST-1001,Sarah Mitchell,sarah.mitchell@email.com,2026-07-08,Shopify_Online,OIL-LAV-30,Organic Lavender Oil 30ml,Essential Oils,1,18.00,0.00,18.00,Shop Pay
+POS-4032,CUST-1022,Leo Green,,2026-07-19,POS_Suburbs,SUP-BLK-500,Cold-Pressed Black Seed Oil 500ml,Supplements,2,38.50,5.00,72.00,Cash
+ORD-9122,CUST-1023,Grace Adams,grace.adams@email.com,2026-08-05,Shopify_Online,SKN-SLV-100,Herbal Salve 100g,Skincare,2,22.00,0.00,44.00,Apple Pay
+POS-4033,CUST-1024,Elijah Baker,,2026-08-17,POS_Downtown,OIL-LAV-30,Organic Lavender Oil 30ml,Essential Oils,1,18.00,0.00,18.00,Cash
+ORD-9123,CUST-1009,Ava Robinson,ava.robinson@email.com,2026-09-03,Shopify_Online,SKN-BOT-050,Botanical Face Serum 50ml,Skincare,1,34.00,0.00,34.00,Shop Pay
+POS-4034,CUST-1025,Lily Nelson,lily.nelson@email.com,2026-09-15,POS_Suburbs,SUP-HRB-060,Herbal Immune Support 60 Capsules,Supplements,1,29.00,0.00,29.00,Cash
+ORD-9124,CUST-1012,Lucas Taylor,lucas.taylor@email.com,2026-10-06,Shopify_Online,SUP-HRB-060,Herbal Immune Support 60 Capsules,Supplements,2,29.00,5.00,53.00,Credit Card
+POS-4035,CUST-1026,Aria Campbell,,2026-10-20,POS_Downtown,SKN-SLV-100,Herbal Salve 100g,Skincare,1,22.00,0.00,22.00,Cash
+ORD-9125,CUST-1015,Charlotte Clark,charlotte.clark@email.com,2026-11-09,Shopify_Online,OIL-PEP-30,Organic Peppermint Oil 30ml,Essential Oils,1,16.00,0.00,16.00,Apple Pay
+POS-4036,CUST-1027,Alexander Mitchell,alex.mitchell@email.com,2026-11-23,POS_Suburbs,OIL-ARG-250,Cold-Pressed Argan Oil 250ml,Essential Oils,1,45.00,0.00,45.00,Cash
+ORD-9126,CUST-1007,Sophia Martinez,sophia.martinez@email.com,2026-12-05,Shopify_Online,SUP-HRB-060,Herbal Immune Support 60 Capsules,Supplements,1,29.00,0.00,29.00,Shop Pay
+POS-4037,CUST-1028,Scarlett Perez,,2026-12-15,POS_Downtown,OIL-LAV-30,Organic Lavender Oil 30ml,Essential Oils,2,18.00,0.00,36.00,Cash

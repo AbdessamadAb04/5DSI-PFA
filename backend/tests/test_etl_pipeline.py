@@ -10,7 +10,7 @@ from sqlalchemy import text
 from app.core.database import Base, SessionLocal, engine
 from app.etl import pipeline
 from app.main import app
-from app.modules import Customer, MappingConfig, WorkspaceMember
+from app.modules import Customer, ETLExecution, MappingConfig, WorkspaceMember
 
 CSV = """customer_id,order_id,order_date,total_amount,sku,quantity,unit_price
 C1,O1,2024-01-05,100.50,SKU1,2,50.25
@@ -671,3 +671,96 @@ def test_sequential_rerun_is_idempotent(client: TestClient) -> None:
     assert second["reports"]["validation"]["attempt"] == second["reports"]["attempt"]
     with SessionLocal() as db:
         assert db.query(Customer).filter(Customer.workspace_id == workspace_id).count() == first_customers
+
+
+def test_quality_report_exposes_classification_gate_and_row_refs(client: TestClient) -> None:
+    headers, workspace_id = _auth(client)
+    import_id = _upload_bytes(
+        client, headers, workspace_id, "dup.csv", LOW_QUALITY_CSV.encode(), "text/csv"
+    )
+    assert client.post(
+        f"/api/v1/imports/{import_id}/run",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    ).status_code == 200
+    _confirm(client, headers, workspace_id, import_id, {"mappings": MAPPING})
+    assert client.post(
+        f"/api/v1/imports/{import_id}/validate",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    ).status_code == 200
+    response = client.post(
+        f"/api/v1/imports/{import_id}/quality",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["scope"] == "staged_mapped"
+    assert body["rule_set_version"]
+    assert body["classification"]["total_rows"] == 2
+    assert body["classification"]["duplicate_already_processed"] == 2
+    assert body["gate"]["can_proceed"] is True
+    coded = [issue for issue in body["issues"] if issue.get("code")]
+    assert coded
+    assert all(issue["row_refs"] for issue in coded)
+
+
+def test_quality_rejects_stale_source_signature(client: TestClient) -> None:
+    headers, workspace_id, import_id = _awaiting_import(client)
+    _confirm(client, headers, workspace_id, import_id, {"mappings": MAPPING})
+    assert client.post(
+        f"/api/v1/imports/{import_id}/validate",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    ).status_code == 200
+    with SessionLocal() as db:
+        execution = (
+            db.query(ETLExecution)
+            .filter(ETLExecution.import_batch_id == import_id)
+            .first()
+        )
+        reports = dict(execution.reports or {})
+        reports["validation"] = {
+            **reports["validation"],
+            "source_signature": {"source_id": "stale", "stored_path": "/tmp/stale"},
+        }
+        execution.reports = reports
+        db.commit()
+    response = client.post(
+        f"/api/v1/imports/{import_id}/quality",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    )
+    assert response.status_code == 409
+
+
+def test_prepared_quality_scope_is_available_after_clean(client: TestClient) -> None:
+    headers, workspace_id, import_id = _awaiting_import(client)
+    _confirm(client, headers, workspace_id, import_id, {"mappings": MAPPING})
+    assert client.post(
+        f"/api/v1/imports/{import_id}/validate",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    ).status_code == 200
+    assert client.post(
+        f"/api/v1/imports/{import_id}/quality",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    ).status_code == 200
+    assert client.post(
+        f"/api/v1/imports/{import_id}/clean",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    ).status_code == 200
+    response = client.get(
+        f"/api/v1/imports/{import_id}/quality",
+        params={"workspace_id": workspace_id, "scope": "prepared"},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["scope"] == "prepared"
+    assert body["not_available"] is False
+    assert body["classification"]["total_rows"] == 2
+    assert "gate" in body

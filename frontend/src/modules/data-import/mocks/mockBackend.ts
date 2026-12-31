@@ -240,6 +240,19 @@ const QUALITY: QualityResult = {
   uniqueness: 88,
   validity: 95,
   consistency: 86,
+  rule_set_version: "v0.1",
+  scope: "staged_mapped",
+  dataset_version: "mock-dataset-v1",
+  attempt: 0,
+  classification: {
+    total_rows: 12500,
+    valid: 11883,
+    warning: 580,
+    rejected: 0,
+    duplicate_already_processed: 37
+  },
+  gate: { can_proceed: true, blocking_codes: [] },
+  rejection_artifact: null,
   issues: [
     {
       dimension: "Completeness",
@@ -482,7 +495,15 @@ function cloneProfile(): ProfileResult {
 }
 
 function cloneQuality(): QualityResult {
-  return { ...QUALITY, issues: QUALITY.issues.map((issue) => ({ ...issue })) };
+  return {
+    ...QUALITY,
+    issues: QUALITY.issues.map((issue) => ({
+      ...issue,
+      row_refs: issue.row_refs?.map((ref) => ({ ...ref }))
+    })),
+    classification: QUALITY.classification ? { ...QUALITY.classification } : undefined,
+    gate: QUALITY.gate ? { ...QUALITY.gate } : undefined
+  };
 }
 
 function importStatus(current: MockState): string {

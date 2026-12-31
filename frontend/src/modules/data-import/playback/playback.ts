@@ -2,6 +2,7 @@ import { WORKFLOW_STEPS, type WorkflowStepId } from "@/modules/data-import/impor
 import type { WorkflowSummary } from "@/modules/data-import/types/import";
 
 export const MAX_PLAYBACK_DURATION_MS = 5000;
+export const MIN_PLAYBACK_STEP_MS = 3200;
 
 export const FIRST_STEP_HOLD_MS = 1500;
 export const SECTION_REVEAL_MS = 500;
@@ -49,12 +50,18 @@ export function buildPlaybackPlan(
   if (completedPrefix.length === 0) return [];
 
   const maxDurationMs = options.maxDurationMs ?? MAX_PLAYBACK_DURATION_MS;
-  const maxStepDuration = Math.floor(maxDurationMs / completedPrefix.length);
+  const minimumTotal = MIN_PLAYBACK_STEP_MS * completedPrefix.length;
+  const maxStepDuration = Math.floor(
+    Math.max(maxDurationMs, minimumTotal) / completedPrefix.length
+  );
   return completedPrefix.map((id) => ({
     id,
-    durationMs: Math.min(
-      options.durationOverrides?.[id] ?? PLAYBACK_TIMINGS[id],
-      maxStepDuration
+    durationMs: Math.max(
+      MIN_PLAYBACK_STEP_MS,
+      Math.min(
+        options.durationOverrides?.[id] ?? PLAYBACK_TIMINGS[id],
+        maxStepDuration
+      )
     )
   }));
 }

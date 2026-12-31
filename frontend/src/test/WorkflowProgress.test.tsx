@@ -39,14 +39,13 @@ function substepItem(button: HTMLElement): HTMLLIElement {
 }
 
 describe("WorkflowProgress", () => {
-  it("marks only the processing substep as active on the initial workflow state", () => {
+  it("animates the initial cursor while later substeps stay pale and inactive", () => {
     const workflow = workflowWith(["current", ...Array(12).fill("upcoming")]);
 
     render(
       <WorkflowProgress
         workflow={workflow}
         activeStep={WORKFLOW_STEPS[0].id}
-        processingStepId={WORKFLOW_STEPS[0].id}
         navigationDisabled={false}
         onSelectStep={vi.fn()}
       />
@@ -60,7 +59,9 @@ describe("WorkflowProgress", () => {
     );
 
     expect(first.className).toContain("is-processing");
+    expect(first.className).not.toContain("is-line-filled");
     expect(second.className).not.toContain("is-processing");
+    expect(second.className).not.toContain("is-line-filled");
   });
 
   it("moves the active indicator to the next substep once the previous one completes", () => {
@@ -71,6 +72,7 @@ describe("WorkflowProgress", () => {
         workflow={workflow}
         activeStep={WORKFLOW_STEPS[1].id}
         processingStepId={WORKFLOW_STEPS[1].id}
+        lineFillThroughStepId={WORKFLOW_STEPS[1].id}
         navigationDisabled={false}
         onSelectStep={vi.fn()}
       />
@@ -89,6 +91,74 @@ describe("WorkflowProgress", () => {
     expect(first.className).toContain("workflow-substep--complete");
     expect(first.className).not.toContain("is-processing");
     expect(second.className).toContain("is-processing");
+    expect(second.className).toContain("is-line-filled");
     expect(third.className).not.toContain("is-processing");
+    expect(third.className).not.toContain("is-line-filled");
+  });
+
+  it("does not fill connectors past the allowed playback cursor", () => {
+    const workflow = workflowWith([
+      "complete",
+      "complete",
+      "complete",
+      ...Array(10).fill("upcoming")
+    ]);
+
+    render(
+      <WorkflowProgress
+        workflow={workflow}
+        activeStep={WORKFLOW_STEPS[0].id}
+        processingStepId={WORKFLOW_STEPS[0].id}
+        lineFillThroughStepId={WORKFLOW_STEPS[0].id}
+        navigationDisabled={false}
+        onSelectStep={vi.fn()}
+      />
+    );
+
+    const first = substepItem(
+      screen.getByRole("button", { name: "File Import & Extraction, complete" })
+    );
+    const second = substepItem(
+      screen.getByRole("button", { name: "Data Profiling, upcoming" })
+    );
+    const third = substepItem(
+      screen.getByRole("button", { name: "Schema & Column Mapping, upcoming" })
+    );
+
+    expect(first.className).toContain("is-processing");
+    expect(second.className).not.toContain("is-processing");
+    expect(second.className).not.toContain("is-line-filled");
+    expect(third.className).not.toContain("is-processing");
+    expect(third.className).not.toContain("is-line-filled");
+  });
+
+  it("moves the animation to an actionable current step without a running operation", () => {
+    const workflow = workflowWith(["complete", "current", ...Array(11).fill("upcoming")]);
+
+    render(
+      <WorkflowProgress
+        workflow={workflow}
+        activeStep={WORKFLOW_STEPS[1].id}
+        lineFillThroughStepId={WORKFLOW_STEPS[1].id}
+        navigationDisabled={false}
+        onSelectStep={vi.fn()}
+      />
+    );
+
+    const first = substepItem(
+      screen.getByRole("button", { name: "File Import & Extraction, complete" })
+    );
+    const second = substepItem(
+      screen.getByRole("button", { name: "Data Profiling, current" })
+    );
+    const third = substepItem(
+      screen.getByRole("button", { name: "Schema & Column Mapping, upcoming" })
+    );
+
+    expect(first.className).not.toContain("is-processing");
+    expect(second.className).toContain("is-processing");
+    expect(second.className).toContain("is-line-filled");
+    expect(third.className).not.toContain("is-processing");
+    expect(third.className).not.toContain("is-line-filled");
   });
 });

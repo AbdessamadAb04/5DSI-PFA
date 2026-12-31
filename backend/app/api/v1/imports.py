@@ -20,6 +20,7 @@ from app.modules import (
     MappingConfig,
     PredictionExplanation,
     Recommendation,
+    SourceFile,
 )
 from app.modules.data_ingestion.column_mapping.service import suggestions_for_columns
 from app.shared.schemas.import_schema import (
@@ -420,11 +421,18 @@ def confirm_mapping(
     deprecated=True,
     name="get_import_quality_legacy",
 )
-def quality(import_id: str, workspace_id: str, db: Session = Depends(get_db), workspace=Depends(get_workspace)):
+def quality(
+    import_id: str,
+    workspace_id: str,
+    scope: str = "staged_mapped",
+    db: Session = Depends(get_db),
+    workspace=Depends(get_workspace),
+):
     batch = _batch_for(db, import_id, workspace.id)
-    snapshot = pipeline.quality_snapshot(db, batch)
+    snapshot = pipeline.quality_snapshot(db, batch, scope=scope)
     return QualityResponse(
         import_id=snapshot["import_id"],
+        scope=snapshot.get("scope", scope),
         score=snapshot["score"],
         completeness=snapshot["completeness"],
         uniqueness=snapshot["uniqueness"],
@@ -432,6 +440,14 @@ def quality(import_id: str, workspace_id: str, db: Session = Depends(get_db), wo
         consistency=snapshot["consistency"],
         issues=[QualityIssue(**issue) for issue in snapshot["issues"]],
         not_available=snapshot["not_available"],
+        rule_set_version=snapshot.get("rule_set_version"),
+        dataset_version=snapshot.get("dataset_version"),
+        mapping_fingerprint=snapshot.get("mapping_fingerprint"),
+        attempt=snapshot.get("attempt"),
+        classification=snapshot.get("classification"),
+        rejection_artifact=snapshot.get("rejection_artifact"),
+        gate=snapshot.get("gate"),
+        error=snapshot.get("error"),
     )
 
 
@@ -462,6 +478,7 @@ def compute_quality(
         raise HTTPException(status_code=422, detail="Quality could not be computed for this import.") from exc
     return QualityResponse(
         import_id=result.import_id,
+        scope="staged_mapped",
         score=result.score,
         completeness=result.completeness,
         uniqueness=result.uniqueness,
@@ -469,6 +486,13 @@ def compute_quality(
         consistency=result.consistency,
         issues=[QualityIssue(**issue.model_dump()) for issue in result.issues],
         not_available=False,
+        rule_set_version=result.rule_set_version,
+        dataset_version=result.dataset_version,
+        mapping_fingerprint=result.mapping_fingerprint,
+        attempt=result.attempt,
+        classification=result.classification.model_dump() if result.classification else None,
+        rejection_artifact=result.rejection_artifact,
+        gate=result.gate.model_dump() if result.gate else None,
     )
 
 
@@ -630,6 +654,49 @@ def _erase_import_analysis(db: Session, batch: ImportBatch, workspace_id: str) -
                 logger.warning("Could not remove model artifact %s", artifact_path)
 
 
+_NON_FILE_ARTIFACT_KEYS = {
+    "source_signature",
+    "mapping",
+    "sheet_mappings",
+    "mapping_fingerprint",
+}
+
+
+def _erase_execution_artifacts(db: Session, batch: ImportBatch, execution: ETLExecution) -> None:
+    """Delete derived on-disk artifacts (staging/prepared files) for an import."""
+    artifacts = execution.artifacts or {}
+    source = db.query(SourceFile).filter(SourceFile.import_batch_id == batch.id).first()
+    protected: set[Path] = set()
+    if source and source.stored_path:
+        try:
+            protected.add(Path(source.stored_path).resolve())
+        except OSError:
+            protected.add(Path(source.stored_path))
+    paths: list[str] = []
+
+    def collect(value) -> None:
+        if isinstance(value, str):
+            paths.append(value)
+        elif isinstance(value, dict):
+            for item in value.values():
+                collect(item)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                collect(item)
+
+    for key, value in artifacts.items():
+        if key not in _NON_FILE_ARTIFACT_KEYS:
+            collect(value)
+
+    for raw in paths:
+        try:
+            path = Path(raw)
+            if path.is_file() and path.resolve() not in protected:
+                path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("Could not remove import artifact %s", raw)
+
+
 @router.post(
     "/workspaces/{workspace_id}/imports/{import_id}/restart",
     name="restart_workspace_import",
@@ -642,9 +709,10 @@ def restart_import(
 ):
     batch = _batch_for(db, import_id, workspace.id)
     execution = pipeline.ensure_execution(db, batch)
-    if execution.state in pipeline.TRANSIENT_STATES and execution.run_token:
+    if execution.state in pipeline.TRANSIENT_STATES and pipeline.claim_is_live(execution):
         raise HTTPException(status_code=409, detail="Import is already running")
 
+    _erase_execution_artifacts(db, batch, execution)
     execution.state = pipeline.PENDING
     execution.current_stage = None
     execution.error_text = None

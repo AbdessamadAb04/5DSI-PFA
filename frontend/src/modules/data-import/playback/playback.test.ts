@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { WORKFLOW_STEPS } from "@/modules/data-import/importPhases";
 import type { WorkflowSummary, WorkflowStepState } from "@/modules/data-import/types/import";
-import { buildPlaybackPlan, MAX_PLAYBACK_DURATION_MS } from "./playback";
+import {
+  buildPlaybackPlan,
+  MAX_PLAYBACK_DURATION_MS,
+  MIN_PLAYBACK_STEP_MS
+} from "./playback";
 
 function workflowWith(
   states: WorkflowStepState[],
@@ -48,8 +52,8 @@ describe("buildPlaybackPlan", () => {
     const plan = buildPlaybackPlan(workflowWith(["complete", "complete", "current"]));
 
     expect(plan).toEqual([
-      { id: WORKFLOW_STEPS[0].id, durationMs: 1200 },
-      { id: WORKFLOW_STEPS[1].id, durationMs: 1800 }
+      { id: WORKFLOW_STEPS[0].id, durationMs: MIN_PLAYBACK_STEP_MS },
+      { id: WORKFLOW_STEPS[1].id, durationMs: MIN_PLAYBACK_STEP_MS }
     ]);
   });
 
@@ -85,13 +89,33 @@ describe("buildPlaybackPlan", () => {
       .toBeLessThanOrEqual(10000);
   });
 
-  it("caps playback duration for a long completed prefix", () => {
+  it("never shortens a step below the minimum duration", () => {
+    const plan = buildPlaybackPlan(
+      workflowWith(["complete", "current"]),
+      {
+        durationOverrides: {
+          [WORKFLOW_STEPS[0].id]: 100
+        },
+        maxDurationMs: 10000
+      }
+    );
+
+    expect(plan[0].durationMs).toBe(MIN_PLAYBACK_STEP_MS);
+  });
+
+  it("keeps every step visible for the minimum duration in a long prefix", () => {
     const plan = buildPlaybackPlan(
       workflowWith(WORKFLOW_STEPS.map(() => "complete"))
     );
 
     expect(plan.map((step) => step.id)).toEqual(WORKFLOW_STEPS.map((step) => step.id));
+    expect(plan.every((step) => step.durationMs >= MIN_PLAYBACK_STEP_MS)).toBe(true);
     expect(plan.reduce((total, step) => total + step.durationMs, 0))
-      .toBeLessThanOrEqual(MAX_PLAYBACK_DURATION_MS);
+      .toBeLessThanOrEqual(
+        Math.max(
+          MAX_PLAYBACK_DURATION_MS,
+          MIN_PLAYBACK_STEP_MS * WORKFLOW_STEPS.length
+        )
+      );
   });
 });

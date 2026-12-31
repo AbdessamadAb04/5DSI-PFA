@@ -35,6 +35,7 @@ type WorkflowIntelligencePanelProps = {
   busy: boolean;
   readOnly?: boolean;
   runError: string | null;
+  getExplanation?: typeof getPredictionExplanation;
 };
 
 function message(error: unknown): string {
@@ -68,7 +69,8 @@ export function WorkflowIntelligencePanel({
   onReturnToSegmentation,
   busy,
   readOnly = false,
-  runError
+  runError,
+  getExplanation = getPredictionExplanation
 }: WorkflowIntelligencePanelProps) {
   const [selectedPredictionId, setSelectedPredictionId] = useState("");
   const [explanation, setExplanation] = useState<PredictionExplanation | null>(null);
@@ -86,9 +88,7 @@ export function WorkflowIntelligencePanel({
     setExplanationError(null);
     setExplanationBusy(true);
     try {
-      setExplanation(
-        await getPredictionExplanation(workspaceId, currentPredictionId)
-      );
+      setExplanation(await getExplanation(workspaceId, currentPredictionId));
     } catch (error) {
       setExplanationError(message(error));
     } finally {

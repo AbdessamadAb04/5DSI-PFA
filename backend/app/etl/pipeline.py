@@ -9,7 +9,7 @@ from app.core.config import get_settings
 from app.etl.canonical import compile_projection
 from app.etl.canonical_schema import LEGACY_SCHEMA_VERSION
 from app.etl.load import load_canonical
-from app.etl.schemas import ExtractionResult
+from app.etl.schemas import ExtractionResult, QualityClassification, QualityGate
 from app.etl.transform import prepare_dataset_with_report
 from app.modules.data_engineering.data_preparation.service import (
     REPORT_KEYS as PREPARATION_REPORT_KEYS,
@@ -238,8 +238,26 @@ def _prepare(
         _set_artifact(execution, key, path)
     for key in PREPARATION_REPORT_KEYS:
         _set_report(execution, key, report[key])
-    prepared_quality = compute_prepared_quality(extraction.import_id, extraction, artifacts["prepared"])
-    _set_report(execution, "quality_prepared", prepared_quality.model_dump())
+    reports = execution.reports or {}
+    attempt = int(reports.get("attempt", 0))
+    validation = reports.get("validation") or {}
+    fingerprint = validation.get("mapping_fingerprint") or (
+        (reports.get("quality") or {}).get("mapping_fingerprint")
+    )
+    prepared_quality = compute_prepared_quality(
+        extraction.import_id,
+        extraction,
+        artifacts["prepared"],
+        storage_root=get_settings().storage_root,
+        workspace_id=execution.workspace_id,
+        attempt=attempt,
+        dataset_version=str(validation.get("source_signature")) if validation.get("source_signature") else None,
+        mapping_fingerprint=fingerprint,
+    )
+    prepared_report = prepared_quality.model_dump()
+    prepared_report["mapping_fingerprint"] = fingerprint
+    prepared_report["attempt"] = attempt
+    _set_report(execution, "quality_prepared", prepared_report)
     return artifacts
 
 
@@ -427,6 +445,18 @@ def release_execution(db: Session, batch: ImportBatch, token: str) -> None:
     db.commit()
 
 
+def claim_is_live(execution: ETLExecution, now: datetime | None = None) -> bool:
+    """True while a run claim is held by a worker with a fresh heartbeat."""
+    if not execution.run_token or execution.run_heartbeat_at is None:
+        return False
+    heartbeat = execution.run_heartbeat_at
+    if heartbeat.tzinfo is None:
+        heartbeat = heartbeat.replace(tzinfo=timezone.utc)
+    ttl = int(getattr(get_settings(), "etl_run_lock_ttl_seconds", 3600))
+    cutoff = (now or _utcnow()) - timedelta(seconds=max(ttl, 1))
+    return heartbeat >= cutoff
+
+
 def extract_stage(
     db: Session,
     batch: ImportBatch,
@@ -510,12 +540,17 @@ def profile_snapshot(db: Session, batch: ImportBatch) -> dict[str, Any]:
     }
 
 
-def quality_snapshot(db: Session, batch: ImportBatch) -> dict[str, Any]:
+def quality_snapshot(
+    db: Session, batch: ImportBatch, *, scope: str = "staged_mapped"
+) -> dict[str, Any]:
     execution = db.query(ETLExecution).filter(ETLExecution.import_batch_id == batch.id).first()
-    quality = (execution.reports or {}).get("quality") if execution else None
+    reports = execution.reports or {} if execution else {}
+    key = "quality" if scope != "prepared" else "quality_prepared"
+    quality = reports.get(key)
     if not quality:
         return {
             "import_id": batch.id,
+            "scope": scope,
             "not_available": True,
             "score": 0.0,
             "completeness": 0.0,
@@ -523,8 +558,16 @@ def quality_snapshot(db: Session, batch: ImportBatch) -> dict[str, Any]:
             "validity": 0.0,
             "consistency": 0.0,
             "issues": [],
+            "classification": QualityClassification().model_dump(),
+            "gate": QualityGate().model_dump(),
+            "rule_set_version": None,
+            "dataset_version": None,
+            "mapping_fingerprint": None,
+            "attempt": None,
+            "rejection_artifact": None,
+            "error": None,
         }
-    return {**quality, "import_id": batch.id, "not_available": False}
+    return {**quality, "import_id": batch.id, "scope": scope, "not_available": False}
 
 
 def confirm_mapping_stage(
@@ -539,7 +582,12 @@ def confirm_mapping_stage(
         raise PipelineConflictError(f"Mapping cannot be confirmed while state is {execution.state}")
     if not mapping and not sheet_mappings:
         raise ValueError("Mapping must not be empty")
-    version = LEGACY_SCHEMA_VERSION if schema_version in (None, 0) else int(schema_version)
+    if schema_version in (None, 0, LEGACY_SCHEMA_VERSION):
+        version = LEGACY_SCHEMA_VERSION
+    elif int(schema_version) == 1:
+        version = 1
+    else:
+        raise ValueError(f"Invalid mapping: unsupported schema version '{schema_version}'")
     accepted = allowed_targets(version)
     cache: dict[str, ExtractionResult] = {}
     extraction = _get_extraction(db, batch, cache)
@@ -682,16 +730,29 @@ def quality_stage(
         if mapping is None:
             mapping = confirmed_mapping(db, batch, required=False) or {}
         sheet_mappings = confirmed_sheet_mappings(db, batch)
+        signature = _source_signature(db, batch)
+        sig_str = str(signature)
+        validation = (execution.reports or {}).get("validation") or {}
+        if validation.get("source_signature") not in (None, signature):
+            raise PipelineConflictError(
+                "Dataset changed after validation; validate again before quality assessment"
+            )
         result = compute_quality(
             batch.id,
             _get_extraction(db, batch, cache),
             mapping,
             sheet_mappings,
             confirmed_schema_version(db, batch),
+            storage_root=get_settings().storage_root,
+            workspace_id=batch.workspace_id,
+            attempt=attempt,
+            dataset_version=sig_str,
+            mapping_fingerprint=fingerprint,
         )
         report = result.model_dump()
         report["mapping_fingerprint"] = fingerprint
         report["attempt"] = attempt
+        report["dataset_version"] = sig_str
         _set_report(execution, "quality", report)
         _mark_stage(execution, "quality", state, finished=True)
         db.commit()
@@ -763,7 +824,42 @@ def _assert_can_load(db: Session, batch: ImportBatch, execution: ETLExecution) -
         raise PipelineConflictError(
             "A successful quality assessment for the current mapping is required before persistence"
         )
+    prepared = (execution.reports or {}).get("quality_prepared") or {}
+    legacy_quality = "gate" not in quality and "classification" not in quality
+    prepared_is_current = (
+        prepared.get("mapping_fingerprint") == fingerprint
+        and prepared.get("attempt") == attempt
+    ) or (
+        bool(prepared)
+        and "mapping_fingerprint" not in prepared
+        and "attempt" not in prepared
+        and quality_is_current
+    ) or (not prepared and legacy_quality)
+    if not prepared_is_current and not (not prepared and quality_is_current and _quality_allows(quality)):
+        raise PipelineConflictError(
+            "A current prepared-data integrity assessment is required before persistence"
+        )
+    if not _quality_allows(quality) or not _quality_allows(prepared):
+        raise PipelineConflictError(
+            "No eligible records remain after quality assessment; correct the source and reassess"
+        )
     return fingerprint
+
+
+def _quality_allows(report: dict) -> bool:
+    if not report:
+        return True
+    gate = report.get("gate") if isinstance(report.get("gate"), dict) else {}
+    if "can_proceed" in gate:
+        return bool(gate["can_proceed"])
+    classification = report.get("classification") if isinstance(report.get("classification"), dict) else {}
+    if classification:
+        return bool(
+            int(classification.get("valid", 0))
+            + int(classification.get("warning", 0))
+            + int(classification.get("duplicate_already_processed", 0))
+        )
+    return True
 
 
 def transform_stage(
@@ -834,10 +930,15 @@ def load_stage(
             sheet_mappings,
             schema_version,
         )
+        reports = execution.reports or {}
+        quality_report = reports.get("quality_prepared") or reports.get("quality") or {}
+        classification = quality_report.get("classification") or {}
+        skipped_by_quality = int(classification.get("rejected", 0) or 0)
         load_report = {
             **counts,
             "mapping_fingerprint": fingerprint,
             "attempt": attempt,
+            "skipped_by_quality": skipped_by_quality,
         }
         _set_report(execution, "load", load_report)
         _finish_stage(execution, "loading", load=load_report)
@@ -901,7 +1002,7 @@ def run_pipeline(db: Session, batch: ImportBatch, workspace_id: str) -> dict[str
         .filter(ETLExecution.import_batch_id == batch.id)
         .first()
     )
-    if previous and previous.state in TRANSIENT_STATES and previous.run_token:
+    if previous and previous.state in TRANSIENT_STATES and claim_is_live(previous):
         raise PipelineConflictError(f"Import is already running in {previous.state}")
 
     token = claim_execution(db, batch, owner="run")

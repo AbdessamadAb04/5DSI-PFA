@@ -140,7 +140,22 @@ def workflow_summary(
         and isinstance(validation, dict)
         and validation.get("valid") is True
     )
-    quality_complete = quality_current and isinstance(quality, dict)
+    def _eligible(report: Any) -> bool:
+        if not isinstance(report, dict):
+            return False
+        gate = report.get("gate")
+        if isinstance(gate, dict) and "can_proceed" in gate:
+            return bool(gate["can_proceed"])
+        classification = report.get("classification")
+        if isinstance(classification, dict) and classification:
+            return bool(
+                int(classification.get("valid", 0))
+                + int(classification.get("warning", 0))
+                + int(classification.get("duplicate_already_processed", 0))
+            )
+        return True
+
+    quality_complete = quality_current and _eligible(quality)
     preparation_complete = all(
         isinstance(reports.get(key), dict)
         for key in ("cleaning", "normalization", "deduplication")

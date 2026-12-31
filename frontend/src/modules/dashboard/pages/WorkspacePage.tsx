@@ -4,15 +4,22 @@ import type { ReactNode } from "react";
 import { Leftbar } from "@/modules/dashboard/components/Leftbar";
 import { WorkspaceImportsPage } from "@/modules/data-import/pages/WorkspaceImportsPage";
 import { getWorkspaceDashboardSummary, type WorkspaceDashboardSummary } from "@/modules/dashboard/services/workspace-dashboard-service";
+import { LoadingMessage } from "@/shared/components/feedback/LoadingMessage";
 import { apiClient } from "@/shared/services/api-client";
 import { useSession } from "@/shared/session/SessionContext";
+import { DEMO_WORKSPACE_ID, DEMO_WORKSPACE_NAME, DEMO_STATS } from "@/modules/demo/demoData";
+import { DemoAnalyticsPage } from "@/modules/demo/pages/DemoAnalyticsPage";
+import { DemoPredictivePage } from "@/modules/demo/pages/DemoPredictivePage";
+import { DemoOverview } from "@/modules/demo/components/DemoOverview";
+import { DemoDatasetPage } from "@/modules/demo/pages/DemoDatasetPage";
+import { DemoAiCopilot } from "@/modules/demo/components/DemoAiCopilot";
 
 type Workspace = {
   id: string;
   name: string;
 };
 
-const workspaceSections = ["overview", "dataset", "imports", "analytics", "settings"];
+const workspaceSections = ["overview", "dataset", "imports", "analytics", "predictive", "settings"];
 
 export function WorkspacePage() {
   const { workspaceId: routeWorkspaceId, section: routeSection } =
@@ -48,6 +55,21 @@ export function WorkspacePage() {
       try {
         if (!routeWorkspaceId) {
           throw new Error("Workspace not found.");
+        }
+
+        if (routeWorkspaceId === DEMO_WORKSPACE_ID) {
+          if (active) {
+            selectWorkspace(DEMO_WORKSPACE_ID);
+            setWorkspace({ id: DEMO_WORKSPACE_ID, name: DEMO_WORKSPACE_NAME });
+            setSummary({
+              total_customers: DEMO_STATS.totalCustomers,
+              total_orders: DEMO_STATS.totalOrders,
+              total_revenue: DEMO_STATS.totalRevenue,
+              average_order_value: DEMO_STATS.avgOrderValue,
+              at_risk_customers: DEMO_STATS.atRiskCustomers,
+            });
+          }
+          return;
         }
 
         const workspaces = await apiClient.get<Workspace[]>("/workspaces");
@@ -86,7 +108,7 @@ export function WorkspacePage() {
       {routeWorkspaceId ? <Leftbar workspaceId={routeWorkspaceId} /> : null}
       <div className="workspace-page-content">
         {loading ? (
-          <p className="workspace-page-message" role="status">Loading workspace…</p>
+          <LoadingMessage label="Loading workspace" />
         ) : error || !workspace || !summary ? (
           <section className="workspace-page-state">
             <p className="workspace-page-error" role="alert">
@@ -97,6 +119,9 @@ export function WorkspacePage() {
         ) : (
           <section className="workspace-page">
             {section === "overview" ? (
+              routeWorkspaceId === DEMO_WORKSPACE_ID ? (
+                <DemoOverview workspaceName={workspace.name} onOpenImports={openImports} />
+              ) : (
               <div className="workspace-overview">
                 <section className="workspace-health" aria-label="Workspace health">
                   <div className="workspace-overview-heading">
@@ -170,18 +195,30 @@ export function WorkspacePage() {
                   )}
                 </section>
               </div>
+              )
             ) : section === "dataset" ? (
+              routeWorkspaceId === DEMO_WORKSPACE_ID ? <DemoDatasetPage /> : (
               <section className="workspace-dataset" aria-label="Dataset">
                 <h3>Dataset</h3>
                 <ImportShortcut onOpen={openImports} />
               </section>
+              )
             ) : section === "imports" ? (
               <WorkspaceImportsPage workspaceId={workspace.id} />
             ) : section === "analytics" ? (
+              routeWorkspaceId === DEMO_WORKSPACE_ID ? <DemoAnalyticsPage /> : (
               <section className="workspace-section-placeholder" aria-labelledby="workspace-analytics-title">
                 <h3 id="workspace-analytics-title">Analytics</h3>
                 <p>Workspace analytics will be available here.</p>
               </section>
+              )
+            ) : section === "predictive" ? (
+              routeWorkspaceId === DEMO_WORKSPACE_ID ? <DemoPredictivePage /> : (
+              <section className="workspace-section-placeholder" aria-labelledby="workspace-predictive-title">
+                <h3 id="workspace-predictive-title">Predictive Analytics</h3>
+                <p>Predictive analytics will be available here.</p>
+              </section>
+              )
             ) : (
               <section className="workspace-section-placeholder" aria-labelledby="workspace-settings-title">
                 <h3 id="workspace-settings-title">Workspace Settings</h3>
@@ -191,6 +228,7 @@ export function WorkspacePage() {
           </section>
         )}
       </div>
+      {routeWorkspaceId === DEMO_WORKSPACE_ID ? <DemoAiCopilot /> : null}
     </div>
   );
 }

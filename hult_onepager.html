@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nextlytics — Capstone One-Pager</title>
+<style>
+  @page { size: 220mm 312mm; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #fff; }
+  body {
+    font-family: Arial, Helvetica, sans-serif;
+    color: #1b1f2e;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .page {
+    width: 220mm;
+    height: 312mm;
+    padding: 9mm 12mm 8mm;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  header { flex: none; }
+  .header-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 8mm;
+  }
+  .kicker {
+    font-size: 7pt;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+    color: #2e3a8c;
+    margin: 0 0 1.4mm;
+  }
+  h1 {
+    font-size: 19pt;
+    line-height: 1.15;
+    font-weight: 700;
+    color: #161b33;
+    margin: 0 0 2.2mm;
+  }
+  .logo-wrap {
+    display: inline-block;
+    background: #eef2ff;
+    border-radius: 1.5mm;
+    padding: 1.2mm 2mm;
+    flex: none;
+  }
+  .logo { width: 26mm; height: auto; display: block; }
+  .meta {
+    font-size: 8.2pt;
+    line-height: 1.34;
+    margin: 0 0 2.4mm;
+  }
+  .meta p { margin: 0 0 0.5mm; }
+  .meta .label { font-weight: 700; color: #161b33; }
+  .track-pill {
+    display: inline-block;
+    background: #eef2ff;
+    color: #2e3a8c;
+    border-radius: 2mm;
+    padding: 0.4mm 2mm;
+    font-weight: 700;
+  }
+  .accent-rule { height: 0.7mm; background: #2e3a8c; margin: 0 0 2.8mm; }
+  main { flex: 1 1 auto; }
+  section { margin: 0 0 2.2mm; }
+  section:last-child { margin-bottom: 0; }
+  h2 {
+    font-size: 11pt;
+    line-height: 1.2;
+    font-weight: 700;
+    color: #2e3a8c;
+    border-bottom: 0.28mm solid #d7dceb;
+    padding: 2.2mm 0 1.1mm;
+    margin: 0 0 1.8mm;
+  }
+  ul { list-style: none; margin: 0; padding: 0; }
+  ul > li {
+    position: relative;
+    padding-left: 4.2mm;
+    font-size: 8pt;
+    line-height: 1.28;
+    margin: 0 0 0.9mm;
+  }
+  ul > li::before {
+    content: "\2022";
+    position: absolute;
+    left: 0.8mm;
+    top: 0;
+    color: #2e3a8c;
+    font-weight: 700;
+  }
+  ul ul { margin: 1mm 0 0 2.5mm; }
+  ul ul > li { margin-bottom: 1.1mm; }
+  ul ul > li::before { content: "\2013"; left: 0.4mm; }
+  b, strong { font-weight: 700; color: #161b33; }
+  .intro {
+    position: relative;
+    padding-left: 4.2mm;
+    font-size: 8pt;
+    line-height: 1.28;
+    color: #1b1f2e;
+    margin: 0 0 1.8mm;
+  }
+  .intro::before {
+    content: "\2022";
+    position: absolute;
+    left: 0.8mm;
+    top: 0;
+    color: #2e3a8c;
+    font-weight: 700;
+  }
+  .phase {
+    font-size: 8.9pt;
+    font-weight: 700;
+    color: #161b33;
+    margin: 1.8mm 0 1.1mm;
+    padding: 0 0 0.7mm;
+    border-bottom: 0.2mm solid #d7dceb;
+    display: inline-block;
+    max-width: 100%;
+  }
+  .phase ul { margin-top: 0; }
+  .checkpoints { list-style: none; margin: 1mm 0 1.2mm 2.5mm; padding: 0; }
+  .checkpoints li {
+    position: relative;
+    padding-left: 5mm;
+    font-size: 8pt;
+    line-height: 1.3;
+    margin: 0 0 0.8mm;
+  }
+  .checkpoints li::before {
+    content: attr(data-num) ".";
+    position: absolute;
+    left: 0;
+    font-weight: 700;
+    color: #2e3a8c;
+  }
+  footer {
+    flex: none;
+    border-top: 0.28mm solid #d7dceb;
+    padding-top: 1.5mm;
+    margin-top: 2mm;
+    display: flex;
+    justify-content: space-between;
+    font-size: 7.4pt;
+    color: #4a5168;
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div class="header-top">
+      <div>
+        <p class="kicker">HULT PRIZE COMPETITION &bull; VENTURE TRACK</p>
+        <h1>Nextlytics &mdash; Capstone One-Pager</h1>
+      </div>
+      <span class="logo-wrap"><img class="logo" src="hult_logo.png" alt="Nextlytics"></span>
+    </div>
+    <div class="meta">
+      <p><span class="label">Project Title:</span> Nextlytics &mdash; Customer Intelligence &amp; Retention Platform</p>
+      <p><span class="label">Tagline:</span> Beyond Your Customer Data</p>
+      <p><span class="label">Track:</span> <span class="track-pill">Venture Track (AI-Native B2B SaaS Product)</span></p>
+    </div>
+    <div class="accent-rule"></div>
+  </header>
+
+  <main>
+    <section>
+      <h2>1. Target Market &amp; Problem Hierarchy</h2>
+      <ul>
+        <li><b>Ideal Customer Profile (ICP):</b> Data-driven independent e-commerce retail brands (Shopify, WooCommerce, POS) with 12+ months of historical transaction data and established repeat customer relationships (small operating teams of 1 to 10 people) who lack dedicated in-house Data Engineering teams.</li>
+        <li><b>The Two Layers of the Problem:</b>
+          <ul>
+            <li><b>Primary Commercial Problem (The Business Impact):</b> Merchants fail to transform customer transaction records into profitable retention decisions, letting high-value repeat buyers silently churn due to a lack of actionable visibility into Customer Lifetime Value (CLV).</li>
+            <li><b>Underlying Technical Bottleneck:</b> Customer data is fragmented across platforms, CSV/XLSX exports, and spreadsheets with duplicate records, missing values, and broken entity relationships across customers, orders, and products.</li>
+          </ul>
+        </li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>2. Solution Architecture (The 3 Core Product Phases)</h2>
+      <p class="intro">Nextlytics solves silent high-value churn and fragmented transaction records by turning multi-source data into one validated source of truth, delivered through three sequential layers: Ingestion, Engineering, and Intelligence.</p>
+      <div class="phase">Data Ingestion Layer (Collect, Profile, Map &amp; Validate)</div>
+      <ul>
+        <li><b>Multi-Source Data Import:</b> Ingestion via spreadsheet files (CSV, XLSX, Google Sheets) and e-commerce connectors/plugins (Shopify, WooCommerce, POS/CRM systems).</li>
+        <li><b>Data Profiling &amp; Assessment:</b> Automatic column/type detection, statistical missing-value profiling, and duplicate/anomaly identification.</li>
+        <li><b>AI Column Mapping:</b> Semantic matching of source headers to target canonical attributes with AI confidence scoring.</li>
+        <li><b>Data Validation &amp; Safeguard:</b> Required-field verification, referential integrity checks, and Mandatory Human Confirmation of schema mappings before proceeding.</li>
+      </ul>
+      <div class="phase">Data Engineering Layer (Clean, Stitch &amp; Structure)</div>
+      <ul>
+        <li><b>Entity Resolution &amp; Lines Mapping:</b> Customer identity deduplication across sources, order-to-customer linking, and order-line-item matching to unified product catalogs.</li>
+        <li><b>Data Cleaning &amp; Normalization:</b> Data-type casting, currency and date standardization, and anomaly filtering.</li>
+        <li><b>Canonical Data Modeling:</b> Standardization of fragmented data into the 4 Core Entities (CUSTOMER, ORDER, ORDER_ITEM, PRODUCT across 41 standardized attributes).</li>
+        <li><b>High-Performance Persistence:</b> Analytical dataset preparation (Parquet) and database persistence using FastAPI + Polars + DuckDB + PostgreSQL.</li>
+      </ul>
+      <div class="phase">Data Intelligence Layer (Analyze, Predict &amp; Act)</div>
+      <ul>
+        <li><b>Customer Analytics &amp; RFM Segmentation:</b> Automated Recency, Frequency, and Monetary scoring paired with behavioral buyer clustering.</li>
+        <li><b>Predictive ML &amp; SHAP Explainability:</b> XGBoost churn probability modeling combined with SHAP (SHapley Additive exPlanations) feature attributions to reveal why customers are at risk.</li>
+        <li><b>Interactive BI Dashboard:</b> Core visual dashboard rendering revenue KPIs, RFM segment distributions, and churn-risk prioritization tables.</li>
+        <li><b>AI Copilot &amp; Recommendations:</b> Natural-language Text-to-SQL + RAG assistant providing plain-English insights and drafting targeted retention campaigns &mdash; subject to Mandatory Human Manager Authorization before launch.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>3. Strategic Differentiation &amp; Privacy Architecture</h2>
+      <ul>
+        <li><b>Vendor-Neutral Multi-Source Model:</b> Unlike single-platform analytics (Shopify Analytics) or communication-only tools (Klaviyo), Nextlytics unifies multi-channel data (online stores, POS, spreadsheets) into a single analytical source of truth.</li>
+        <li><b>BI Dashboard + Explainable AI:</b> Combines visual interactive dashboard metrics with SHAP feature attributions so merchants understand why churn happens and what exact retention offer to execute.</li>
+        <li><b>Privacy-First Compliance:</b> Uses pseudonymized customer identifiers, strict access controls, and data minimization during ingestion for full GDPR compliance without sacrificing analytical power.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>4. Human Advantage &amp; Venture Track Potential</h2>
+      <ul>
+        <li><b>Human-in-the-Loop Safeguards:</b> Dual-checkpoint governance:
+          <ul class="checkpoints">
+            <li data-num="1"><b>Checkpoint 1:</b> User validation of AI column mappings in Phase 01.</li>
+            <li data-num="2"><b>Checkpoint 2:</b> Human manager review, edit, and authorization of AI Copilot retention offers in Phase 03.</li>
+          </ul>
+        </li>
+        <li><b>Commercial Viability ( "Would someone pay for this?" ):</b> Yes. Growing merchants willingly pay for retention tools that protect customer lifetime revenue without requiring $100k+ data engineering hires.</li>
+        <li><b>Business Model:</b> B2B SaaS monthly recurring subscription (MRR) tiered by processed transaction volume and active customer profiles.</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer>
+    <span>Nextlytics &mdash; Customer Intelligence &amp; Retention Platform</span>
+    <span>Hult Prize &bull; Venture Track &bull; 2026</span>
+  </footer>
+</div>
+</body>
+</html>

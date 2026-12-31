@@ -551,6 +551,62 @@ def test_stale_run_claim_can_be_reclaimed(client: TestClient, storage) -> None:
     assert response.json()["state"] == "AWAITING_MAPPING"
 
 
+def _mark_execution(import_id: str, *, state: str, heartbeat: datetime) -> None:
+    with SessionLocal() as db:
+        execution = db.query(ETLExecution).filter(ETLExecution.import_batch_id == import_id).first()
+        execution.state = state
+        execution.run_owner = "previous-worker"
+        execution.run_token = "held-token"
+        execution.run_claimed_at = heartbeat
+        execution.run_heartbeat_at = heartbeat
+        db.commit()
+
+
+def test_stale_transient_claim_does_not_block_run(client: TestClient, storage) -> None:
+    storage.etl_run_lock_ttl_seconds = 1
+    headers, workspace_id = _auth(client, "stale-transient@example.com")
+    import_id = _upload(client, headers, workspace_id).json()["id"]
+    stale = datetime.now(timezone.utc) - timedelta(seconds=10)
+    _mark_execution(import_id, state="EXTRACTING", heartbeat=stale)
+
+    response = client.post(
+        f"/api/v1/imports/{import_id}/run",
+        params={"workspace_id": workspace_id},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["state"] == "AWAITING_MAPPING"
+
+
+def test_restart_recovers_stale_transient_claim(client: TestClient, storage) -> None:
+    storage.etl_run_lock_ttl_seconds = 1
+    headers, workspace_id = _auth(client, "stale-restart@example.com")
+    import_id = _upload(client, headers, workspace_id).json()["id"]
+    stale = datetime.now(timezone.utc) - timedelta(seconds=10)
+    _mark_execution(import_id, state="TRANSFORMING", heartbeat=stale)
+    _set_role(workspace_id, "ADMIN")
+
+    response = client.post(
+        f"/api/v1/workspaces/{workspace_id}/imports/{import_id}/restart",
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["state"] == "AWAITING_MAPPING"
+
+
+def test_restart_conflicts_with_live_claim(client: TestClient, storage) -> None:
+    headers, workspace_id = _auth(client, "live-restart@example.com")
+    import_id = _upload(client, headers, workspace_id).json()["id"]
+    _mark_execution(import_id, state="EXTRACTING", heartbeat=datetime.now(timezone.utc))
+    _set_role(workspace_id, "ADMIN")
+
+    response = client.post(
+        f"/api/v1/workspaces/{workspace_id}/imports/{import_id}/restart",
+        headers=headers,
+    )
+    assert response.status_code == 409
+
+
 def test_admin_can_mutate(client: TestClient) -> None:
     headers, workspace_id = _auth(client, "admin@example.com")
     import_id = _upload(client, headers, workspace_id).json()["id"]

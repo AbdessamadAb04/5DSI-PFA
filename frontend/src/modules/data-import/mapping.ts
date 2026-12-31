@@ -37,11 +37,15 @@ export function defaultMappingForColumns(
   columnsByName: ColumnInfo
 ): Record<string, string> {
   const mapping: Record<string, string> = {};
+  const usedTargets = new Set<string>();
   for (const name of columns) {
     const column = columnsByName[name];
     if (!column) continue;
     const target = suggestedTarget(column);
-    if (target) mapping[name] = target;
+    if (target && !usedTargets.has(target)) {
+      mapping[name] = target;
+      usedTargets.add(target);
+    }
   }
   return mapping;
 }
@@ -77,8 +81,8 @@ export function initialMappingDraft(
   const hasSavedSheets = Boolean(savedSheetMappings && Object.keys(savedSheetMappings).length > 0);
 
   for (const tab of tabs) {
-    if (hasSavedSheets && savedSheetMappings?.[tab.key]) {
-      draft[tab.key] = { ...savedSheetMappings[tab.key] };
+    if (hasSavedSheets) {
+      draft[tab.key] = { ...(savedSheetMappings?.[tab.key] ?? {}) };
       continue;
     }
     if (hasSavedMapping) {

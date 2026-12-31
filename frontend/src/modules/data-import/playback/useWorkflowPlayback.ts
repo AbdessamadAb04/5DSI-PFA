@@ -37,6 +37,7 @@ export function useWorkflowPlayback(
   const [state, setState] = useState<PlaybackState>(() => idleState(importId));
   const [clock, setClock] = useState(() => Date.now());
   const startedImportRef = useRef<string | null>(null);
+  const integrationConfirmedRef = useRef(false);
   const { durationOverrides, maxDurationMs } = options;
   const hasCurrentImport = state.importId === importId;
   const phase = hasCurrentImport ? state.phase : "idle";
@@ -129,10 +130,23 @@ export function useWorkflowPlayback(
     const startedAt = stepStartedAt ?? Date.now();
     let advanced = false;
     let timeout: number;
+    let canonicalConfirmed = integrationConfirmedRef.current;
+    const stepId = currentStep.id;
 
     function advance() {
       if (advanced) return;
       advanced = true;
+      if (
+        stepId === "data_engineering.canonical_data_integration" &&
+        !canonicalConfirmed
+      ) {
+        const ok = window.confirm(
+          "Confirm canonical data integration before proceeding?"
+        );
+        if (!ok) return;
+        integrationConfirmedRef.current = true;
+        canonicalConfirmed = true;
+      }
       setState((current) => {
         if (current.importId !== importId || current.phase !== "playing") return current;
         if (current.index + 1 >= current.plan.length) {
@@ -212,6 +226,7 @@ export function useWorkflowPlayback(
     currentStep,
     index,
     total: plan.length,
+    plan,
     progressPercent,
     skip,
     reset

@@ -57,12 +57,35 @@ class ValidationResult(BaseModel):
     issues: list[ValidationIssue]
 
 
+class QualityRowRef(BaseModel):
+    sheet: str | None = None
+    row_number: int | None = None
+    external_id: str | None = None
+
+
+class QualityClassification(BaseModel):
+    total_rows: int = 0
+    valid: int = 0
+    warning: int = 0
+    rejected: int = 0
+    duplicate_already_processed: int = 0
+
+
+class QualityGate(BaseModel):
+    can_proceed: bool = False
+    blocking_codes: list[str] = []
+
+
 class QualityIssue(BaseModel):
     dimension: str
     severity: str
     count: int
     description: str
     suggested_correction: str | None = None
+    code: str | None = None
+    entity: str | None = None
+    field: str | None = None
+    row_refs: list[QualityRowRef] = []
 
 
 class QualityResult(BaseModel):
@@ -73,3 +96,11 @@ class QualityResult(BaseModel):
     validity: float
     consistency: float
     issues: list[QualityIssue]
+    rule_set_version: str | None = None
+    scope: str | None = None
+    dataset_version: str | None = None
+    mapping_fingerprint: str | None = None
+    attempt: int | None = None
+    classification: QualityClassification = QualityClassification()
+    rejection_artifact: str | None = None
+    gate: QualityGate = QualityGate()

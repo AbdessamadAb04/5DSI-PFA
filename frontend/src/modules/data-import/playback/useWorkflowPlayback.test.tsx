@@ -97,7 +97,7 @@ describe("useWorkflowPlayback", () => {
     act(() => vi.advanceTimersByTime(500));
     expect(Number(progressbar.getAttribute("aria-valuenow"))).toBeGreaterThan(0);
 
-    act(() => vi.advanceTimersByTime(700));
+    act(() => vi.advanceTimersByTime(1300));
 
     expect(screen.getByTestId("step").textContent).toBe(WORKFLOW_STEPS[1].id);
     expect(screen.getByTestId("phase").textContent).toBe("playing");
@@ -161,7 +161,7 @@ describe("useWorkflowPlayback", () => {
     rerender(<PlaybackHarness workflow={workflowWith(3)} />);
     expect(screen.getByTestId("step").textContent).toBe(WORKFLOW_STEPS[0].id);
 
-    act(() => vi.advanceTimersByTime(1200));
+    act(() => vi.advanceTimersByTime(1800));
     expect(screen.getByTestId("step").textContent).toBe(WORKFLOW_STEPS[1].id);
 
     act(() => vi.advanceTimersByTime(1800));
@@ -176,7 +176,7 @@ describe("useWorkflowPlayback", () => {
     render(<PlaybackHarness workflow={workflowWith(2)} />);
 
     act(() => {
-      vi.setSystemTime(Date.now() + 1200);
+      vi.setSystemTime(Date.now() + 1800);
       Object.defineProperty(document, "visibilityState", {
         configurable: true,
         value: "visible"

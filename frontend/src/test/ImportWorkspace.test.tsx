@@ -309,6 +309,10 @@ describe("ImportWorkspace", () => {
     expect(screen.queryByRole("progressbar", { name: /Playback progress/ })).toBeNull();
     expect(screen.queryByRole("navigation", { name: "Primary navigation" })).toBeNull();
     expect(screen.getByRole("button", { name: "Exit workflow" })).toBeTruthy();
+    const mappingItem = screen.getByRole("button", {
+      name: "Schema & Column Mapping, current"
+    }).closest("li") as HTMLLIElement;
+    expect(mappingItem.className).toContain("is-processing");
 
     const customerSelect = screen.getByLabelText(
       "Canonical field for CustomerID"
@@ -324,8 +328,12 @@ describe("ImportWorkspace", () => {
       name: "File Import & Extraction"
     })).toBeTruthy();
     expect(screen.getByRole("button", {
-      name: /Schema & Column Mapping, current/
+      name: /Schema & Column Mapping, upcoming/
     })).toBeTruthy();
+    const profilingItem = screen.getByRole("button", {
+      name: "Data Profiling, upcoming"
+    }).closest("li") as HTMLLIElement;
+    expect(profilingItem.className).not.toContain("is-line-filled");
     expect(screen.queryByRole("heading", { name: "Map fields" })).toBeNull();
     expect(importService.confirmMapping).not.toHaveBeenCalled();
     expect(importService.validateImport).not.toHaveBeenCalled();
@@ -335,6 +343,10 @@ describe("ImportWorkspace", () => {
       {},
       { timeout: 6000 }
     )).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Data Profiling" })).toBeTruthy();
+    expect(screen.getByRole("button", {
+      name: "Data Profiling, complete"
+    }).closest("li")?.className).toContain("is-line-filled");
 
     expect(await screen.findByRole("heading", { name: "Map fields" }, {
       timeout: 8000
@@ -349,20 +361,13 @@ describe("ImportWorkspace", () => {
     expect(importService.completeWorkflow).not.toHaveBeenCalled();
   }, 12000);
 
-  it("lets a user leave saved-result playback and resume at the backend current step", async () => {
+  it("lets a user skip saved-result playback and resume at the backend current step", async () => {
     renderWorkspace("workspace-1", "workspace-1", { startWorkflowPlayback: true });
 
     expect(await screen.findByRole("heading", {
       name: "File Import & Extraction"
     })).toBeTruthy();
-    expect(await screen.findByText(
-      "60 rows across 3 detected columns.",
-      {},
-      { timeout: 6000 }
-    )).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", {
-      name: /Data Ingestion, current/
-    }));
+    fireEvent.click(await screen.findByRole("button", { name: "Skip playback" }));
 
     expect(await screen.findByRole("heading", { name: "Map fields" })).toBeTruthy();
     expect(importService.getWorkflow).toHaveBeenCalledTimes(1);
@@ -370,22 +375,55 @@ describe("ImportWorkspace", () => {
     expect(importService.validateImport).not.toHaveBeenCalled();
   }, 12000);
 
-  it("cancels playback and honors an allowed navigation selection", async () => {
+  it("allows worked-step navigation after playback is skipped", async () => {
     renderWorkspace("workspace-1", "workspace-1", { startWorkflowPlayback: true });
 
     expect(await screen.findByRole("heading", {
       name: "File Import & Extraction"
     })).toBeTruthy();
-    const profilingNav = screen.getByRole("button", { name: "Data Profiling, complete" });
-    await waitFor(
-      () => expect((profilingNav as HTMLButtonElement).disabled).toBe(false),
-      { timeout: 6000 }
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Skip playback" }));
+    expect(await screen.findByRole("heading", { name: "Map fields" })).toBeTruthy();
+
+    const profilingNav = screen.getByRole("button", {
+      name: "Data Profiling, complete"
+    });
+    expect((profilingNav as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(profilingNav);
 
     expect(screen.getAllByRole("heading", { name: "Data Profiling" }).length)
       .toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Next" })).toBeTruthy();
+    expect(importService.confirmMapping).not.toHaveBeenCalled();
+    expect(importService.validateImport).not.toHaveBeenCalled();
+  }, 12000);
+
+  it("keeps playback progress isolated from navigation clicks", async () => {
+    renderWorkspace("workspace-1", "workspace-1", { startWorkflowPlayback: true });
+
+    expect(await screen.findByRole("heading", {
+      name: "File Import & Extraction"
+    })).toBeTruthy();
+    expect(await screen.findByRole("heading", {
+      name: "Data Profiling"
+    }, { timeout: 6000 })).toBeTruthy();
+
+    const extractionNav = screen.getByRole("button", {
+      name: "File Import & Extraction, complete"
+    });
+    // Completed steps remain clickable during playback
+    expect((extractionNav as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(extractionNav);
+
+    // Clicking a completed step shows its content in the body
+    expect(screen.getByRole("heading", { name: "File Import & Extraction" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Data Profiling" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Map fields" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Skip playback" })).toBeTruthy();
+
+    // Playback continues in background; eventually reaches mapping
+    expect(await screen.findByRole("heading", {
+      name: "Map fields"
+    }, { timeout: 8000 })).toBeTruthy();
     expect(importService.confirmMapping).not.toHaveBeenCalled();
     expect(importService.validateImport).not.toHaveBeenCalled();
   }, 12000);
@@ -444,19 +482,19 @@ describe("ImportWorkspace", () => {
       "workspace-1",
       expect.any(Object)
     ));
-    expect(screen.getByRole("heading", { name: "Map fields" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Data Validation" })).toBeTruthy();
     expect(screen.getByRole("navigation", {
       name: "Import workflow progress"
     })).toBe(workflowNavigation);
     expect(screen.getByRole("button", {
       name: /Data Ingestion, current, 3 of 4 substeps complete/
     })).toBeTruthy();
-    expect(await within(screen.getByLabelText("Workflow navigation")).findByText("Complete"))
-      .toBeTruthy();
+    expect(await within(screen.getByLabelText("Workflow navigation")).findByRole("button", {
+      name: "Validate Data"
+    })).toBeTruthy();
     expect((screen.getByRole("button", {
       name: "Data Validation, current"
     }) as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
     expect(await screen.findByRole("heading", { name: "Validate" })).toBeTruthy();
     expect(screen.getByRole("navigation", {
@@ -498,20 +536,25 @@ describe("ImportWorkspace", () => {
       "workspace-1"
     ));
     expect(screen.getByRole("heading", { name: "Validate" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Validating…" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Working…" })).toBeTruthy();
+    const validationItem = screen.getByRole("button", {
+      name: /Data Validation, current/
+    }).closest("li") as HTMLLIElement;
+    expect(validationItem.className).toContain("is-processing");
     expect(within(screen.getByLabelText("Workflow navigation")).queryByText("Complete"))
       .toBeNull();
     expect((screen.getByRole("button", {
       name: /Data Engineering, upcoming/
     }) as HTMLButtonElement).disabled).toBe(true);
 
-    expect(await within(screen.getByLabelText("Workflow navigation")).findByText("Complete", {}, {
+    expect(await within(screen.getByLabelText("Workflow navigation")).findByRole("button", {
+      name: "Generate Quality Report"
+    }, {
       timeout: 3000
     })).toBeTruthy();
     expect(screen.getByRole("button", {
       name: /Data Engineering, current/
     })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
     expect(await screen.findByRole("heading", { name: "Quality" })).toBeTruthy();
   });
@@ -529,7 +572,7 @@ describe("ImportWorkspace", () => {
     expect(importService.validateImport).not.toHaveBeenCalled();
   });
 
-  it("keeps the ingestion substep navigation when a later phase is active", async () => {
+  it("replaces the ingestion substep navigation when a later phase is active", async () => {
     vi.mocked(importService.getWorkflow).mockResolvedValue(
       workflowAt("data_engineering.data_quality_assessment")
     );
@@ -537,9 +580,9 @@ describe("ImportWorkspace", () => {
     renderWorkspace();
 
     expect(await screen.findByRole("heading", { name: "Quality" })).toBeTruthy();
-    expect(screen.getByRole("list", {
+    expect(screen.queryByRole("list", {
       name: "data ingestion substeps"
-    })).toBeTruthy();
+    })).toBeNull();
     expect(screen.getByRole("list", {
       name: "data engineering substeps"
     })).toBeTruthy();
@@ -751,5 +794,129 @@ describe("ImportWorkspace", () => {
     expect((screen.getByRole("button", { name: "Confirm Mapping" }) as HTMLButtonElement).disabled)
       .toBe(true);
     expect(screen.getByText(/Required field "order_date" is not mapped/)).toBeTruthy();
+  });
+
+  function mockConfirmedMapping() {
+    vi.mocked(importService.getMapping).mockResolvedValue({
+      import_id: "import-1",
+      suggestions: {},
+      mapping: {
+        CustomerID: "customer_external_id",
+        OrderID: "order_external_id",
+        OrderDate: "order_date"
+      },
+      sheet_mappings: {},
+      not_available: false,
+      artifacts: {}
+    });
+  }
+
+  const allRejectedQuality: QualityResult = {
+    ...currentQuality,
+    classification: {
+      total_rows: 4,
+      valid: 0,
+      warning: 0,
+      rejected: 4,
+      duplicate_already_processed: 0
+    },
+    gate: { can_proceed: false, blocking_codes: ["IDENTIFIER_MISSING"] }
+  };
+
+  it("blocks integration when quality rejects every record", async () => {
+    mockConfirmedMapping();
+    vi.mocked(importService.getQuality).mockResolvedValue(allRejectedQuality);
+    vi.mocked(importService.getExecution).mockResolvedValue(executionWithValidation());
+    vi.mocked(importService.getWorkflow).mockResolvedValue(
+      workflowAt("data_engineering.data_cleaning")
+    );
+
+    renderWorkspace();
+
+    expect(await screen.findByText(/No eligible records remain/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Prepare & Integrate Data" }));
+    expect(importService.persistImport).not.toHaveBeenCalled();
+  });
+
+  it("proceeds with partial acceptance when eligible records remain", async () => {
+    mockConfirmedMapping();
+    vi.mocked(importService.getQuality).mockResolvedValue({
+      ...currentQuality,
+      classification: {
+        total_rows: 100,
+        valid: 90,
+        warning: 5,
+        rejected: 5,
+        duplicate_already_processed: 0
+      },
+      gate: { can_proceed: true, blocking_codes: ["REQUIRED_ATTRIBUTE_MISSING"] }
+    });
+    vi.mocked(importService.getExecution).mockResolvedValue(executionWithValidation());
+    const initialWorkflow = workflowAt("data_engineering.data_cleaning");
+    vi.mocked(importService.getWorkflow)
+      .mockResolvedValueOnce(initialWorkflow)
+      .mockResolvedValue(workflowAt("data_intelligence.customer_segmentation"));
+    vi.mocked(importService.persistImport).mockResolvedValue({
+      import_id: "import-1",
+      status: "COMPLETED",
+      persisted: { customers: 3, orders: 4 }
+    });
+
+    renderWorkspace();
+
+    expect(await screen.findByRole("heading", { name: "Data Cleaning" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Prepare & Integrate Data" }));
+
+    await waitFor(() => expect(importService.persistImport).toHaveBeenCalledWith(
+      "import-1",
+      "workspace-1"
+    ));
+  });
+
+  it("surfaces quality report fetch errors in the panel", async () => {
+    mockConfirmedMapping();
+    vi.mocked(importService.getQuality).mockRejectedValue(new Error("quality backend down"));
+    vi.mocked(importService.getExecution).mockResolvedValue(executionWithValidation());
+    vi.mocked(importService.getWorkflow).mockResolvedValue(
+      workflowAt("data_engineering.data_quality_assessment")
+    );
+
+    renderWorkspace();
+
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("quality backend down");
+  });
+
+  it("does not compute quality while validation has not passed", async () => {
+    mockConfirmedMapping();
+    vi.mocked(importService.getQuality).mockResolvedValue({
+      import_id: "import-1",
+      not_available: true,
+      score: 0,
+      completeness: 0,
+      uniqueness: 0,
+      validity: 0,
+      consistency: 0,
+      issues: []
+    });
+    const execution = executionWithValidation();
+    execution.reports = {
+      ...execution.reports,
+      validation: { valid: false, issues: [], attempt: 2 }
+    };
+    vi.mocked(importService.getExecution).mockResolvedValue(execution);
+    vi.mocked(importService.getWorkflow).mockResolvedValue(
+      workflowAt("data_engineering.data_quality_assessment")
+    );
+
+    renderWorkspace();
+
+    const button = (await screen.findByRole("button", {
+      name: "Check quality"
+    })) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(importService.computeQuality).not.toHaveBeenCalled();
+    expect(screen.getByText(/Current validation must pass/)).toBeTruthy();
   });
 });

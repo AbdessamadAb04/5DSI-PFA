@@ -8,6 +8,9 @@ import { Home } from "@/modules/dashboard/pages/Home";
 import { WorkspaceDashboardPage } from "@/modules/dashboard/pages/WorkspaceDashboardPage";
 import { WorkspacePage } from "@/modules/dashboard/pages/WorkspacePage";
 import { ImportWorkspace } from "@/modules/data-import/pages/ImportWorkspace";
+import { DEMO_WORKSPACE_ID } from "@/modules/demo/demoData";
+import { demoWorkflowServices } from "@/modules/demo/demoWorkflowBackend";
+import { LoadingMessage } from "@/shared/components/feedback/LoadingMessage";
 import { PlaceholderPage } from "@/shared/components/feedback/PlaceholderPage";
 import { SessionProvider, useSession } from "@/shared/session/SessionContext";
 
@@ -33,9 +36,13 @@ const placeholderRoutes = [
 function RequireSession({ children }: { children: ReactNode }) {
   const { status, token, error } = useSession();
   const location = useLocation();
+  const isDemo =
+    location.pathname === `/dashboard/workspace/${DEMO_WORKSPACE_ID}` ||
+    location.pathname.startsWith(`/dashboard/workspace/${DEMO_WORKSPACE_ID}/`);
 
+  if (isDemo) return children;
   if (status === "loading") {
-    return <p className="state-message" role="status">Checking your sign-in…</p>;
+    return <LoadingMessage label="Checking your sign-in" />;
   }
   if (status !== "ready" || !token) {
     return <Navigate to="/login" replace state={{ from: location, message: error }} />;
@@ -74,6 +81,13 @@ function LegacyImportRedirect() {
     : <Navigate to="/dashboard" replace />;
 }
 
+function DemoAwareImportWorkspace() {
+  const { workspaceId } = useParams<{ workspaceId: string }>();
+  return workspaceId === DEMO_WORKSPACE_ID
+    ? <ImportWorkspace services={demoWorkflowServices} allowUnauthenticated />
+    : <ImportWorkspace />;
+}
+
 export function AppRouter() {
   return (
     <SessionProvider>
@@ -81,7 +95,11 @@ export function AppRouter() {
         <Routes>
           <Route
             path="dashboard/workspace/:workspaceId/imports/:importId"
-            element={<RequireSession><ImportWorkspace /></RequireSession>}
+            element={
+              <RequireSession>
+                <DemoAwareImportWorkspace />
+              </RequireSession>
+            }
           />
           <Route element={<AppLayout />}>
             <Route index element={<Home />} />

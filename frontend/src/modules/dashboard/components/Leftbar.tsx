@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useState } from "react";
 import { NavLink } from "react-router-dom";
 
-type WorkspaceSection = "overview" | "dataset" | "imports" | "analytics" | "settings";
+type WorkspaceSection = "overview" | "dataset" | "imports" | "analytics" | "predictive" | "settings";
 
 const navigationItems: Array<{
   section: WorkspaceSection;
@@ -50,6 +50,16 @@ const navigationItems: Array<{
         <path d="M4 19V5" />
         <path d="M4 19h17" />
         <path d="m7 15 4-4 3 2 6-7" />
+      </>
+    ),
+  },
+  {
+    section: "predictive",
+    label: "Predictive Analytics",
+    icon: (
+      <>
+        <path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8" />
+        <circle cx="12" cy="12" r="3" />
       </>
     ),
   },

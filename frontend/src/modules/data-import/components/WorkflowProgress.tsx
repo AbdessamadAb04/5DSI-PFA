@@ -5,11 +5,13 @@ import {
   WORKFLOW_PHASES,
   type WorkflowPhaseId
 } from "@/modules/data-import/importPhases";
+import { deriveWorkflowProgressPresentation } from "@/modules/data-import/workflowProgressState";
 
 type WorkflowProgressProps = {
   workflow: WorkflowSummary;
   activeStep: string;
   processingStepId?: string | null;
+  lineFillThroughStepId?: string | null;
   navigationDisabled: boolean;
   hideSubsteps?: boolean;
   onSelectStep: (stepId: string) => void;
@@ -30,16 +32,20 @@ export function WorkflowProgress({
   workflow,
   activeStep,
   processingStepId = null,
+  lineFillThroughStepId = null,
   navigationDisabled,
   hideSubsteps = false,
   onSelectStep
 }: WorkflowProgressProps) {
+  const presentation = deriveWorkflowProgressPresentation({
+    workflow,
+    activeStep,
+    processingStepId,
+    lineFillThroughStepId
+  });
   const activePhase = phaseForStep(activeStep);
   const activeSteps = stepsForPhase(activePhase);
-  const substepNavigationPhases: WorkflowPhaseId[] =
-    activePhase === "data_ingestion"
-      ? ["data_ingestion"]
-      : ["data_ingestion", activePhase];
+  const substepNavigationPhases: WorkflowPhaseId[] = [activePhase];
   const completedInPhase = activeSteps.filter(
     (step) => workflow.step_states[step.id] === "complete"
   ).length;
@@ -111,24 +117,23 @@ export function WorkflowProgress({
               ) : null}
               <ol className="workflow-substeps" aria-label={`${phase.replaceAll("_", " ")} substeps`}>
                 {phaseSteps.map((step, index) => {
-                  const state = workflow.step_states[step.id] ?? "upcoming";
-                  const isActive = activeStep === step.id;
-                  const isProcessing = processingStepId === step.id;
+                  const visual = presentation[step.id];
+                  const state = visual.state;
                   const disabled = navigationDisabled || state === "upcoming" || state === "blocked";
                   return (
                     <li
                       key={step.id}
-                      className={`workflow-substep workflow-substep--${state}${isProcessing ? " is-processing" : ""}`}
+                      className={`workflow-substep workflow-substep--${state}${visual.isProcessing ? " is-processing" : ""}${visual.isLineFilled ? " is-line-filled" : ""}`}
                     >
                       <button
                         type="button"
                         onClick={() => onSelectStep(step.id)}
                         disabled={disabled}
-                        aria-current={isActive ? "step" : undefined}
+                        aria-current={visual.isActive ? "step" : undefined}
                         aria-label={`${step.label}, ${stateLabel(state)}`}
                       >
                         <span className="workflow-substep-marker">
-                          {isProcessing ? index + 1 : state === "complete" ? "✓" : index + 1}
+                          {visual.isProcessing ? index + 1 : state === "complete" ? "✓" : index + 1}
                         </span>
                         <span>{step.label}</span>
                         <small>{stateLabel(state)}</small>

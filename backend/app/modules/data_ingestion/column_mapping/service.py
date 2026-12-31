@@ -133,11 +133,18 @@ def validate_mapping(
     allowed_targets: frozenset[str] | set[str] | None = None,
 ) -> None:
     allowed = DEFAULT_ALLOWED_TARGETS if allowed_targets is None else allowed_targets
+    seen_targets: dict[str, str] = {}
     for source, target in mapping.items():
         if source not in available_columns:
             raise ValueError(f"Invalid mapping: source column '{source}' does not exist")
         if target not in allowed:
             raise ValueError(f"Invalid mapping: unknown canonical field '{target}'")
+        previous = seen_targets.get(target)
+        if previous is not None:
+            raise ValueError(
+                f"Invalid mapping: canonical field '{target}' is mapped more than once ('{previous}', '{source}')"
+            )
+        seen_targets[target] = source
 
 
 def validate_mappings(

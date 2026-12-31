@@ -142,6 +142,8 @@ export type MappingConfirmation = {
 };
 
 export type ValidationIssue = {
+  code?: string;
+  category?: string;
   field: string;
   severity: string;
   count: number;
@@ -155,23 +157,55 @@ export type ValidationResult = {
   issues: ValidationIssue[];
 };
 
+export type QualityRowRef = {
+  sheet?: string | null;
+  row_number?: number | null;
+  external_id?: string | null;
+};
+
+export type QualityClassification = {
+  total_rows?: number;
+  valid?: number;
+  warning?: number;
+  rejected?: number;
+  duplicate_already_processed?: number;
+};
+
+export type QualityGate = {
+  can_proceed?: boolean;
+  blocking_codes?: string[];
+};
+
 export type QualityIssue = {
   dimension: string;
   severity: string;
   count: number;
   description: string;
   suggested_correction?: string | null;
+  code?: string | null;
+  entity?: string | null;
+  field?: string | null;
+  row_refs?: QualityRowRef[];
 };
 
 export type QualityResult = {
   import_id: string;
   not_available?: boolean;
+  error?: string | null;
   score: number;
   completeness: number;
   uniqueness: number;
   validity: number;
   consistency: number;
   issues: QualityIssue[];
+  rule_set_version?: string | null;
+  scope?: string | null;
+  dataset_version?: string | null;
+  mapping_fingerprint?: string | null;
+  attempt?: number | null;
+  classification?: QualityClassification;
+  rejection_artifact?: string | null;
+  gate?: QualityGate;
 };
 
 export type ExecutionStage = {

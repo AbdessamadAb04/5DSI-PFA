@@ -126,10 +126,15 @@ export function validateImport(importId: string, workspaceId: string): Promise<V
   );
 }
 
-export function getQuality(importId: string, workspaceId: string): Promise<QualityResult> {
+export function getQuality(
+  importId: string,
+  workspaceId: string,
+  scope?: "staged_mapped" | "prepared"
+): Promise<QualityResult> {
   if (environment.useMockData) return mockGetQuality(importId, workspaceId);
+  const query = scope ? `?scope=${encodeURIComponent(scope)}` : "";
   return apiClient.get<QualityResult>(
-    importPath(workspaceId, importId, "/quality")
+    `${importPath(workspaceId, importId, "/quality")}${query}`
   );
 }
 
